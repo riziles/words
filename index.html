@@ -22,6 +22,7 @@
   #ui button:hover { background: rgba(40,46,52,.72); border-color: rgba(255,255,255,.4); }
   #ui button.active { background: rgba(240,206,140,.9); color: #201a12; border-color: transparent; }
   #ui button#santa.active { background: rgba(206,38,44,.94); color: #fff8ee; border-color: rgba(255,224,160,.65); }
+  #ui button#rec.recording { background: rgba(220,38,38,.95); color: #fff; border-color: rgba(255,255,255,.7); }
   #hint {
     position: fixed; left: 18px; bottom: 22px; z-index: 10;
     font: 12px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
@@ -39,6 +40,7 @@
   <button data-view="full">Full body</button>
   <button id="spin">Auto-rotate</button>
   <button id="santa">🎅 Dance</button>
+  <button id="rec">⏺ Record</button>
 </div>
 
 <script type="importmap">
@@ -1754,6 +1756,8 @@ const BEAT_SEC = 60 / DANCE_BPM;
 
 const christmasSynth = (() => {
   let ctx = null;
+  let master = null;
+  let streamDest = null;
   let timer = null;
   let playing = false;
   let stepIdx = 0;
@@ -1790,6 +1794,11 @@ const christmasSynth = (() => {
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 1.0;
+      master.connect(ctx.destination);
+      streamDest = ctx.createMediaStreamDestination();
+      master.connect(streamDest);
       // precompute white-noise buffer for sleigh bells
       const len = Math.floor(ctx.sampleRate * 0.12);
       noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -1819,7 +1828,7 @@ const christmasSynth = (() => {
     osc1.connect(gain);
     osc2.connect(g2);
     g2.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(master);
 
     osc1.start(time);
     osc2.start(time);
@@ -1836,7 +1845,7 @@ const christmasSynth = (() => {
     gain.gain.linearRampToValueAtTime(0.14, time + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.001, time + dur * 0.85);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(master);
     osc.start(time);
     osc.stop(time + dur);
   }
@@ -1854,7 +1863,7 @@ const christmasSynth = (() => {
     gain.gain.exponentialRampToValueAtTime(0.001, time + 0.11);
     src.connect(bp);
     bp.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(master);
     src.start(time);
   }
 
@@ -1896,6 +1905,10 @@ const christmasSynth = (() => {
     stop() {
       playing = false;
       if (timer) { clearInterval(timer); timer = null; }
+    },
+    getAudioStream() {
+      ensureContext();
+      return streamDest.stream;
     },
   };
 })();
@@ -1980,6 +1993,86 @@ function setSantaMode(on, playAudio = true, instantCam = false) {
 }
 
 santaBtn.addEventListener('click', () => setSantaMode(!santaMode, true, false));
+
+/* ---- Video + audio recorder (MediaRecorder) ---- */
+const recBtn = document.getElementById('rec');
+const canRecord = typeof MediaRecorder !== 'undefined' &&
+  typeof renderer.domElement.captureStream === 'function';
+if (!canRecord) recBtn.style.display = 'none';
+let mediaRecorder = null;
+let recChunks = [];
+let recTimer = null;
+let recStart = 0;
+
+function pickMimeType() {
+  const candidates = [
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
+  return candidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
+}
+
+function stopRecording() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+  if (recTimer) { clearInterval(recTimer); recTimer = null; }
+  recBtn.classList.remove('recording');
+  recBtn.textContent = '⏺ Record';
+}
+
+recBtn.addEventListener('click', () => {
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    stopRecording();
+    return;
+  }
+  // Automatically start Santa Dance mode so hat, snow, dance, and music are included
+  if (!santaMode) setSantaMode(true, true, false);
+
+  const videoStream = renderer.domElement.captureStream(30);
+  const audioStream = christmasSynth.getAudioStream();
+  const combined = new MediaStream([
+    ...videoStream.getVideoTracks(),
+    ...audioStream.getAudioTracks(),
+  ]);
+
+  const mimeType = pickMimeType();
+  recChunks = [];
+  mediaRecorder = new MediaRecorder(combined, {
+    ...(mimeType ? { mimeType } : {}),
+    videoBitsPerSecond: 6_000_000,
+  });
+
+  mediaRecorder.ondataavailable = e => {
+    if (e.data && e.data.size > 0) recChunks.push(e.data);
+  };
+  mediaRecorder.onstop = () => {
+    const type = mediaRecorder.mimeType || mimeType || 'video/webm';
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
+    const blob = new Blob(recChunks, { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `shaggy-dog-santa-dance.${ext}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    videoStream.getTracks().forEach(t => t.stop());
+  };
+
+  mediaRecorder.start(250);
+  recStart = Date.now();
+  recBtn.classList.add('recording');
+  recBtn.textContent = '⏹ Stop (0:00)';
+  recTimer = setInterval(() => {
+    const sec = Math.floor((Date.now() - recStart) / 1000);
+    const mm = Math.floor(sec / 60);
+    const ss = String(sec % 60).padStart(2, '0');
+    recBtn.textContent = `⏹ Stop (${mm}:${ss})`;
+  }, 250);
+});
 
 if (PARAMS.has('santa')) {
   setSantaMode(true, false, true);

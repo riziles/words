@@ -2,11 +2,14 @@
 
 An interactive, single-file 3D procedural Three.js model inspired by `words-avatar.webp`.
 
+**Live demo:** https://riziles.github.io/words/
+
 ## Features
 
 - **Procedural shaggy coat**: Layered wavy, clumped fur locks with root-to-tip ambient occlusion and a golden-hour backlit rim sheen.
 - **Interactive camera**: Drag to orbit, scroll to zoom, or switch between **Avatar**, **3/4**, **Full body**, and **Auto-rotate** presets.
 - **🎅 Dance mode**: Toggles a 3D Santa hat, falling snow, beat-synced dancing animation, and a procedural Web Audio MIDI-style Christmas medley (*Jingle Bells* + *We Wish You a Merry Christmas*).
+- **⏺ Record**: Captures the dancing dog directly from the canvas + Web Audio synth and downloads an `.mp4` or `.webm` video (automatically hidden on unsupported browsers).
 - **Zero build step**: Everything lives in `index.html` using ES modules and Three.js via import map.
 
 ## Running Locally
