@@ -1472,48 +1472,113 @@ for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
   bodyG.add(mesh);
 }
 
-/* ---- tail fur (lush wavy drooping plume instead of spikes!) ---- */
+/* ---- tail fur (lush, dense wavy doodle plume) ---- */
 {
   const f = new FurBuilder();
   const refUp = new THREE.Vector3(0, 1, 0);
   const wA = new THREE.Vector3();
   const wB = new THREE.Vector3();
+  const radialDir = new THREE.Vector3();
 
-  for (let i = 0; i < 160; i++) {
-    const tCurve = rand() * 0.98;
-    const p = tailCurve.getPointAt(tCurve);
-    const tang = tailCurve.getTangentAt(tCurve).normalize();
-    wA.crossVectors(tang, refUp).normalize();
-    if (wA.lengthSq() < 0.01) wA.set(1, 0, 0);
-    wB.crossVectors(tang, wA).normalize();
+  // Helper to emit clumped wavy locks along the tail curve
+  function addTailLayer(count, {
+    clump = 2, clumpSpread = 0.014,
+    lenMin = 0.14, lenMax = 0.28,
+    droop = 0.85, radialPush = 0.60, alongTang = 0.18,
+    waveAmp = 0.024, waveFreq = 1.25,
+    r0 = 0.013, r1 = 0.0022, segs = 9,
+    tMin = 0.0, tMax = 0.99,
+    creamChance = 0.35,
+  } = {}) {
+    for (let i = 0; i < count; i++) {
+      const tCurve = tMin + rand() * (tMax - tMin);
+      const p = tailCurve.getPointAt(tCurve);
+      const tang = tailCurve.getTangentAt(tCurve).normalize();
+      wA.crossVectors(tang, refUp);
+      if (wA.lengthSq() < 0.01) wA.set(1, 0, 0);
+      wA.normalize();
+      wB.crossVectors(tang, wA).normalize();
 
-    const ang = rand() * Math.PI * 2;
-    const radialDir = new THREE.Vector3()
-      .addScaledVector(wA, Math.cos(ang))
-      .addScaledVector(wB, Math.sin(ang));
+      const ang = rand() * Math.PI * 2;
+      radialDir.set(0, 0, 0)
+        .addScaledVector(wA, Math.cos(ang))
+        .addScaledVector(wB, Math.sin(ang));
 
-    const pts = [];
-    const segs = 7;
-    const len = 0.15 + rand() * 0.14;
-    const phase = rand() * Math.PI * 2;
-    const cur = p.clone().addScaledVector(radialDir, 0.035);
+      const rCore = 0.064 * (1 - 0.52 * tCurve) + 0.006;
+      const baseLen = randRange(lenMin, lenMax) * (0.75 + 0.45 * Math.sin(tCurve * Math.PI * 0.85 + 0.2));
+      const phase = rand() * Math.PI * 2;
+      const baseCol = rand() < creamChance
+        ? pickColor(PAL.cream, 0.05)
+        : (rand() < 0.55 ? pickColor(PAL.golden, 0.055) : pickColor(PAL.apricot, 0.055));
 
-    for (let s = 0; s < segs; s++) {
-      const u = s / (segs - 1);
-      const wave = Math.sin(u * Math.PI * 2.2 + phase) * 0.022 * u;
-      pts.push(new THREE.Vector3(
-        cur.x + radialDir.x * u * len * 0.65 + wA.x * wave,
-        cur.y + radialDir.y * u * len * 0.45 - u * u * len * 0.85,
-        cur.z + radialDir.z * u * len * 0.65 - tang.z * u * 0.04 + wB.z * wave
-      ));
+      for (let c = 0; c < clump; c++) {
+        const isMain = c === 0;
+        const offA = isMain ? 0 : (rand() - 0.5) * 2 * clumpSpread;
+        const offB = isMain ? 0 : (rand() - 0.5) * 2 * clumpSpread;
+        const cPhase = phase + (isMain ? 0 : randRange(-0.4, 0.4));
+        const len = baseLen * (isMain ? 1.0 : randRange(0.84, 1.06));
+        const root = p.clone().addScaledVector(radialDir, rCore * 0.92);
+
+        const pts = [];
+        for (let s = 0; s < segs; s++) {
+          const u = s / (segs - 1);
+          const env = Math.pow(u, 1.1);
+          const w1 = Math.sin(u * waveFreq * Math.PI * 2 + cPhase) * waveAmp * env + offA * (0.4 + 0.6 * u);
+          const w2 = Math.cos(u * waveFreq * Math.PI * 2.1 + cPhase + 0.7) * waveAmp * 0.65 * env + offB * (0.4 + 0.6 * u);
+          pts.push(new THREE.Vector3(
+            root.x + radialDir.x * u * len * radialPush + tang.x * u * len * alongTang + wA.x * w1 + wB.x * w2,
+            root.y + radialDir.y * u * len * (radialPush * 0.75) + tang.y * u * len * alongTang - u * u * len * droop + wA.y * w1 + wB.y * w2,
+            root.z + radialDir.z * u * len * radialPush + tang.z * u * len * alongTang + wA.z * w1 + wB.z * w2
+          ));
+        }
+
+        const col = isMain ? baseCol : baseCol.clone().offsetHSL(0, 0, randRange(-0.04, 0.04));
+        f.addStrand(
+          pts,
+          isMain ? r0 : r0 * randRange(0.76, 0.92),
+          isMain ? r1 : r1 * 0.85,
+          col,
+          { radial: 4, rootAO: 0.46, tipBright: 1.05 }
+        );
+      }
     }
-    const col = rand() < 0.35
-      ? pickColor(PAL.cream, 0.05)
-      : pickColor(PAL.golden, 0.06);
-    f.addStrand(pts, 0.013, 0.0022, col, { radial: 4, rootAO: 0.48, tipBright: 1.04 });
   }
+
+  // 1. Dense inner wrap coat covering the entire tail shaft seamlessly
+  addTailLayer(220, {
+    clump: 2, clumpSpread: 0.012,
+    lenMin: 0.11, lenMax: 0.19,
+    droop: 0.45, radialPush: 0.55, alongTang: 0.35,
+    waveAmp: 0.018, waveFreq: 1.1,
+    r0: 0.0135, r1: 0.0022, segs: 8,
+    creamChance: 0.25,
+  });
+
+  // 2. Long, lush wavy plume cascading off the tail
+  addTailLayer(240, {
+    clump: 2, clumpSpread: 0.015,
+    lenMin: 0.20, lenMax: 0.36,
+    droop: 0.95, radialPush: 0.62, alongTang: 0.10,
+    waveAmp: 0.028, waveFreq: 1.2,
+    r0: 0.0130, r1: 0.0020, segs: 10,
+    tMin: 0.08, tMax: 0.98,
+    creamChance: 0.45,
+  });
+
+  // 3. Extra fluffy curly tuft at the tail tip
+  addTailLayer(65, {
+    clump: 2, clumpSpread: 0.012,
+    lenMin: 0.16, lenMax: 0.28,
+    droop: 0.70, radialPush: 0.55, alongTang: 0.45,
+    waveAmp: 0.026, waveFreq: 1.25,
+    r0: 0.0125, r1: 0.0020, segs: 9,
+    tMin: 0.82, tMax: 0.995,
+    creamChance: 0.55,
+  });
+
   const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
   mesh.castShadow = true;
+  mesh.receiveShadow = true;
   addTo(tailG, mesh, P_TAIL);
 }
 
