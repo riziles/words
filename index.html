@@ -1,0 +1,1036 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shaggy Dog — procedural three.js</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1014; }
+  #app { position: fixed; inset: 0; }
+  #ui {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    display: flex; gap: 8px; z-index: 10;
+    font: 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  #ui button {
+    appearance: none; border: 1px solid rgba(255,255,255,.22);
+    background: rgba(18,22,26,.55); color: #f2ece1;
+    padding: 9px 14px; border-radius: 999px; cursor: pointer;
+    backdrop-filter: blur(8px); transition: background .15s, border-color .15s;
+  }
+  #ui button:hover { background: rgba(40,46,52,.72); border-color: rgba(255,255,255,.4); }
+  #ui button.active { background: rgba(240,206,140,.9); color: #201a12; border-color: transparent; }
+  #hint {
+    position: fixed; left: 18px; bottom: 22px; z-index: 10;
+    font: 12px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    color: rgba(255,255,255,.6); text-shadow: 0 1px 4px rgba(0,0,0,.6);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hint">drag to orbit · scroll to zoom</div>
+<div id="ui">
+  <button data-view="avatar" class="active">Avatar</button>
+  <button data-view="three">3/4</button>
+  <button data-view="full">Full body</button>
+  <button id="spin">Auto-rotate</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const PARAMS = new URLSearchParams(location.search);
+// `?still=N` renders N frames then stops (handy for headless screenshots)
+const STILL = Number(PARAMS.get('still')) || 0;
+
+/* ================================================================== */
+/*  Renderer / scene                                                   */
+/* ================================================================== */
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  preserveDrawingBuffer: STILL > 0,
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
+document.getElementById('app').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.05, 200);
+camera.position.set(0.05, 1.82, 1.85);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.74, 0.14);
+controls.enableDamping = true;
+controls.dampingFactor = 0.075;
+controls.minDistance = 0.7;
+controls.maxDistance = 12;
+controls.maxPolarAngle = Math.PI * 0.53;
+controls.update();
+
+/* ================================================================== */
+/*  Sky + environment                                                  */
+/* ================================================================== */
+
+function skyTexture() {
+  const c = document.createElement('canvas');
+  c.width = 16; c.height = 1024;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 1024);
+  grd.addColorStop(0.00, '#48788f');   // zenith
+  grd.addColorStop(0.28, '#7fa9b6');
+  grd.addColorStop(0.46, '#b9cfc7');
+  grd.addColorStop(0.58, '#e6dcc2');
+  grd.addColorStop(0.68, '#f8ddb0');   // warm haze
+  grd.addColorStop(0.80, '#e0bd88');
+  grd.addColorStop(1.00, '#a98a5f');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 16, 1024);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const skyTex = skyTexture();
+
+const skyMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(70, 40, 28),
+  new THREE.MeshBasicMaterial({
+    map: skyTex, side: THREE.BackSide, depthWrite: false, toneMapped: false,
+  })
+);
+scene.add(skyMesh);
+
+// image-based lighting from the same gradient
+{
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(
+    new THREE.SphereGeometry(12, 24, 16),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide })
+  ));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(envScene, 0.03).texture;
+  pmrem.dispose();
+}
+
+// warm sun halo behind the dog
+function haloTexture() {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  grd.addColorStop(0.0, 'rgba(255,236,190,0.95)');
+  grd.addColorStop(0.25, 'rgba(255,205,130,0.55)');
+  grd.addColorStop(0.55, 'rgba(255,180,95,0.18)');
+  grd.addColorStop(1.0, 'rgba(255,160,70,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, s, s);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: haloTexture(), blending: THREE.AdditiveBlending, transparent: true,
+  depthWrite: false, toneMapped: false, opacity: 0.30,
+}));
+halo.position.set(-1.1, 2.7, -7);
+halo.scale.set(13, 13, 1);
+scene.add(halo);
+
+/* ================================================================== */
+/*  Lights                                                             */
+/* ================================================================== */
+
+const key = new THREE.DirectionalLight(0xfff2da, 2.05);
+key.position.set(2.6, 3.6, 3.2);
+key.target.position.set(0, 1.15, 0);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.bias = -0.0009;
+key.shadow.normalBias = 0.022;
+{
+  const sc = key.shadow.camera;
+  sc.left = -3.6; sc.right = 3.6; sc.top = 3.8; sc.bottom = -2.0;
+  sc.near = 0.5; sc.far = 16;
+  sc.updateProjectionMatrix();
+}
+scene.add(key, key.target);
+
+// golden backlight — the rim light from the reference photo
+const rim = new THREE.DirectionalLight(0xffc36a, 3.4);
+rim.position.set(-2.0, 2.6, -3.6);
+rim.target.position.set(0, 1.5, 0.1);
+scene.add(rim, rim.target);
+
+// cool sky bounce from the front-left
+const fill = new THREE.DirectionalLight(0xa9c8d8, 0.75);
+fill.position.set(-2.4, 1.2, 2.6);
+scene.add(fill);
+
+const hemi = new THREE.HemisphereLight(0xbcd8e6, 0x6d5b45, 0.55);
+scene.add(hemi);
+
+/* ================================================================== */
+/*  Shadow catcher floor                                               */
+/* ================================================================== */
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(24, 24),
+  new THREE.ShadowMaterial({ opacity: 0.32 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+/* ================================================================== */
+/*  Fur engine                                                         */
+/* ================================================================== */
+
+/** Uniform random unit vector (rejection sampling). */
+function randDir(v) {
+  let x, y, z, d;
+  do {
+    x = Math.random() * 2 - 1;
+    y = Math.random() * 2 - 1;
+    z = Math.random() * 2 - 1;
+    d = x * x + y * y + z * z;
+  } while (d > 1 || d < 1e-4);
+  const inv = 1 / Math.sqrt(d);
+  return v.set(x * inv, y * inv, z * inv);
+}
+
+/** A growable bag of tapered fur strands baked into one geometry. */
+class FurBuilder {
+  constructor() {
+    this.pos = [];
+    this.col = [];
+    this.idx = [];
+  }
+  get vertexCount() { return this.pos.length / 3; }
+
+  addStrand(pts, r0, r1, color, { radial = 4 } = {}) {
+    const n = pts.length;
+    if (n < 2) return;
+
+    const base = this.vertexCount;
+    const tan = new THREE.Vector3();
+    const side = new THREE.Vector3();
+    const other = new THREE.Vector3();
+    const refUp = new THREE.Vector3(0, 1, 0);
+    const refAlt = new THREE.Vector3(1, 0, 0);
+
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      const a = pts[Math.max(0, i - 1)];
+      const b = pts[Math.min(n - 1, i + 1)];
+      tan.subVectors(b, a).normalize();
+
+      const ref = Math.abs(tan.y) > 0.85 ? refAlt : refUp;
+      side.crossVectors(tan, ref).normalize();
+      other.crossVectors(tan, side).normalize();
+
+      const r = r0 + (r1 - r0) * Math.pow(t, 1.15);
+      // ambient-occlusion-ish darkening toward the root
+      const shade = 0.70 + 0.30 * Math.pow(t, 0.6);
+      const cr = color.r * shade, cg = color.g * shade, cb = color.b * shade;
+
+      const p = pts[i];
+      for (let j = 0; j < radial; j++) {
+        const ang = (j / radial) * Math.PI * 2;
+        const cs = Math.cos(ang) * r;
+        const sn = Math.sin(ang) * r;
+        this.pos.push(
+          p.x + side.x * cs + other.x * sn,
+          p.y + side.y * cs + other.y * sn,
+          p.z + side.z * cs + other.z * sn
+        );
+        this.col.push(cr, cg, cb);
+      }
+    }
+
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = 0; j < radial; j++) {
+        const j2 = (j + 1) % radial;
+        const a = base + i * radial + j;
+        const b = base + i * radial + j2;
+        const c = base + (i + 1) * radial + j;
+        const d = base + (i + 1) * radial + j2;
+        this.idx.push(a, c, b, b, c, d);
+      }
+    }
+  }
+
+  toGeometry() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setIndex(this.idx);
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+const PAL = {
+  cream:   [0xf4edde, 0xebe3d0, 0xfbf6ec, 0xe4dbc6],
+  apricot: [0xd9a978, 0xcaa069, 0xe2bd8c, 0xc2935c],
+  apricotLight: [0xe0b385, 0xd8a875, 0xe8c096],
+  tan:     [0xc39a69, 0xb78a58, 0xd2ab7b],
+  dark:    [0x9d7048, 0x8a6039],
+};
+
+function pickColor(arr, jitter = 0.06) {
+  const c = new THREE.Color(arr[(Math.random() * arr.length) | 0]);
+  c.offsetHSL(
+    (Math.random() - 0.5) * jitter * 0.6,
+    (Math.random() - 0.5) * jitter * 2.0,
+    (Math.random() - 0.5) * jitter * 2.0
+  );
+  return c;
+}
+
+/**
+ * Scatter fur strands over an ellipsoid surface.
+ *
+ * Each strand is grown *along the surface*: it starts on the ellipsoid and
+ * walks toward the bottom pole (so it lies down like real hair) while lifting
+ * slightly off the coat. `hang` lets the tip sag below the surface.
+ */
+function scatterFur(builder, o) {
+  const {
+    center, radii, count,
+    r0 = 0.014, r1 = 0.0026,
+    segments = 5,
+    flow = 1.0,
+    lift = 0.09,
+    hang = 0.0,
+    wobble = 0.32,
+    curl = 0.30,
+    lenScale = 1.0,
+    puff = 0.0,
+    colorFn = null,
+    dirFilter = null,
+    avoid = null,
+    blockDir = null,
+    blockJitter = 0.0,
+    radial = 4,
+  } = o;
+
+  const d0 = new THREE.Vector3();
+  const tilt = new THREE.Vector3();
+  const curlV = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  const start = new THREE.Vector3();
+  const pts = [];
+
+  let placed = 0;
+  let guard = 0;
+  const maxGuard = count * 90;
+
+  while (placed < count && guard++ < maxGuard) {
+    randDir(d0);
+    if (dirFilter && !dirFilter(d0)) continue;
+
+    start.set(
+      center.x + d0.x * radii.x,
+      center.y + d0.y * radii.y,
+      center.z + d0.z * radii.z
+    );
+
+    if (avoid) {
+      let blocked = false;
+      for (const a of avoid) {
+        if (start.distanceTo(a.p) < a.r) { blocked = true; break; }
+      }
+      if (blocked) continue;
+    }
+
+    // per-strand shagginess: a constant tilt plus a curl that grows along it
+    randDir(tilt).multiplyScalar(wobble * (Math.random() * 2 - 1));
+    randDir(curlV).multiplyScalar(curl * (0.6 + Math.random() * 0.8));
+    const bj = (Math.random() * 2 - 1) * blockJitter;
+
+    pts.length = 0;
+    for (let i = 0; i < segments; i++) {
+      const t = i / (segments - 1);
+      d.copy(d0).addScaledVector(tilt, t).addScaledVector(curlV, t * t);
+      d.y -= flow * t * lenScale;
+      d.normalize();
+
+      // never let a strand wander into a forbidden zone (e.g. the face)
+      if (blockDir && i > 0) {
+        d.y += bj;                    // ragged edge instead of a hard seam
+        const blocked = blockDir(d);
+        d.y -= bj;
+        if (blocked) break;
+      }
+
+      const grow = 0.985 + lift * t * lenScale + puff * Math.sin(Math.PI * t);
+      pts.push(new THREE.Vector3(
+        center.x + d.x * radii.x * grow,
+        center.y + d.y * radii.y * grow - hang * t * t * lenScale,
+        center.z + d.z * radii.z * grow
+      ));
+    }
+    if (pts.length < 2) continue;
+
+    if (avoid) {
+      let cut = pts.length;
+      outer:
+      for (let i = 1; i < cut; i++) {
+        for (const a of avoid) {
+          if (pts[i].distanceTo(a.p) < a.r) { cut = i; break outer; }
+        }
+      }
+      if (cut < 2) continue;
+      if (cut < pts.length) pts.length = cut;
+    }
+
+    const col = colorFn ? colorFn(d0) : new THREE.Color(0xcccccc);
+    builder.addStrand(pts, r0, r1, col, { radial });
+    placed++;
+  }
+}
+
+/* ================================================================== */
+/*  Anatomy constants                                                  */
+/* ================================================================== */
+
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+const HEAD    = V(0, 1.80, 0.08);
+const HEAD_R  = V(0.48, 0.45, 0.47);
+const MUZ     = V(0, 1.65, 0.44);
+const MUZ_R   = V(0.23, 0.195, 0.27);
+const NOSE    = V(0, 1.735, 0.665);
+const EYE_L   = V(0.175, 1.885, 0.495);
+const EYE_R   = V(-0.175, 1.885, 0.495);
+
+const P_HEAD   = V(0, 1.50, 0.02);
+const P_EAR_L  = V(0.42, 1.90, 0.02);
+const P_EAR_R  = V(-0.42, 1.90, 0.02);
+const P_TONGUE = V(0, 1.55, 0.56);
+const P_TAIL   = V(0, 0.95, -0.50);
+const P_ZERO   = V(0, 0, 0);
+
+/* ================================================================== */
+/*  Materials                                                          */
+/* ================================================================== */
+
+const M = {
+  fur: new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.94, metalness: 0.0,
+    side: THREE.DoubleSide, envMapIntensity: 0.45,
+  }),
+  coatTan:  new THREE.MeshStandardMaterial({ color: 0xc79a6c, roughness: 0.95, envMapIntensity: 0.4 }),
+  coatCream:new THREE.MeshStandardMaterial({ color: 0xe8dfca, roughness: 0.95, envMapIntensity: 0.4 }),
+  coatMuz:  new THREE.MeshStandardMaterial({ color: 0xd0a87c, roughness: 0.95, envMapIntensity: 0.4 }),
+  nose:     new THREE.MeshPhysicalMaterial({
+    color: 0x120e0c, roughness: 0.30, metalness: 0.0,
+    clearcoat: 0.8, clearcoatRoughness: 0.25, envMapIntensity: 1.1,
+  }),
+  eye: new THREE.MeshPhysicalMaterial({
+    color: 0x140f0a, roughness: 0.05, metalness: 0.0,
+    clearcoat: 1.0, clearcoatRoughness: 0.02, envMapIntensity: 1.4,
+  }),
+  mouth: new THREE.MeshStandardMaterial({ color: 0x4a2026, roughness: 0.9, envMapIntensity: 0.3 }),
+  tongue: new THREE.MeshPhysicalMaterial({
+    color: 0xd4647c, roughness: 0.32, metalness: 0.0,
+    clearcoat: 0.9, clearcoatRoughness: 0.28, envMapIntensity: 0.7,
+  }),
+};
+
+// ?bare hides the coat so you can inspect the underlying anatomy
+if (PARAMS.has('bare')) M.fur.visible = false;
+
+/* ================================================================== */
+/*  Geometry helpers                                                   */
+/* ================================================================== */
+
+function ellipsoid(center, radii, mat, segW = 32, segH = 24) {
+  const g = new THREE.SphereGeometry(1, segW, segH);
+  g.scale(radii.x, radii.y, radii.z);
+  g.translate(center.x, center.y, center.z);
+  const m = new THREE.Mesh(g, mat);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+function capsuleBetween(a, b, radius, mat) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const dist = dir.length();
+  const g = new THREE.CapsuleGeometry(radius, Math.max(0.01, dist - radius * 2), 5, 14);
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0), dir.clone().normalize()
+  );
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(q));
+  const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+  g.translate(mid.x, mid.y, mid.z);
+  const m = new THREE.Mesh(g, mat);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Elliptical sweep along a polyline — used for the tongue and tail. */
+function sweep(pts, widthFn, thickFn, { radial = 14, groove = 0 } = {}) {
+  const pos = [], idx = [];
+  const X = new THREE.Vector3(1, 0, 0);
+  const tan = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const thick = new THREE.Vector3();
+
+  for (let i = 0; i < pts.length; i++) {
+    const t = i / (pts.length - 1);
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    tan.subVectors(b, a).normalize();
+
+    side.copy(X).addScaledVector(tan, -tan.dot(X));
+    if (side.lengthSq() < 1e-6) side.set(0, 0, 1);
+    side.normalize();
+    thick.crossVectors(tan, side).normalize();
+
+    const w = widthFn(t);
+    const h = thickFn(t);
+    const p = pts[i];
+
+    for (let j = 0; j < radial; j++) {
+      const ang = (j / radial) * Math.PI * 2;
+      const g = groove
+        ? 1 - groove * Math.exp(-Math.pow(ang - Math.PI * 0.5, 2) / 0.38)
+        : 1;
+      const cs = Math.cos(ang) * w * g;
+      const sn = Math.sin(ang) * h * g;
+      pos.push(
+        p.x + side.x * cs + thick.x * sn,
+        p.y + side.y * cs + thick.y * sn,
+        p.z + side.z * cs + thick.z * sn
+      );
+    }
+  }
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    for (let j = 0; j < radial; j++) {
+      const j2 = (j + 1) % radial;
+      const a = i * radial + j;
+      const b = i * radial + j2;
+      const c = (i + 1) * radial + j;
+      const d = (i + 1) * radial + j2;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function groupAt(parent, absPivot, parentAbsPivot) {
+  const g = new THREE.Group();
+  g.position.copy(absPivot);
+  if (parentAbsPivot) g.position.sub(parentAbsPivot);
+  parent.add(g);
+  return g;
+}
+
+/** Add an absolute-space mesh to a pivot group, compensating the transform. */
+function addTo(group, obj, absPivot) {
+  obj.position.set(0, 0, 0).sub(absPivot);
+  group.add(obj);
+  return obj;
+}
+
+/* ================================================================== */
+/*  The dog                                                            */
+/* ================================================================== */
+
+const dog = new THREE.Group();
+scene.add(dog);
+
+const bodyG   = new THREE.Group();
+const headG   = groupAt(dog, P_HEAD, P_ZERO);
+const earLG   = groupAt(headG, P_EAR_L, P_HEAD);
+const earRG   = groupAt(headG, P_EAR_R, P_HEAD);
+const tongueG = groupAt(headG, P_TONGUE, P_HEAD);
+const tailG   = groupAt(dog, P_TAIL, P_ZERO);
+dog.add(bodyG);
+
+/* ---------- body ---------- */
+
+const TORSO  = V(0, 0.82, -0.14), TORSO_R  = V(0.40, 0.50, 0.42);
+const CHEST  = V(0, 1.10, 0.02),  CHEST_R  = V(0.33, 0.36, 0.32);
+const NECK   = V(0, 1.36, 0.02),  NECK_R   = V(0.25, 0.28, 0.25);
+const HAUNCH_L = V(0.34, 0.44, -0.14);
+const HAUNCH_R = V(-0.34, 0.44, -0.14);
+const HAUNCH_RAD = V(0.27, 0.28, 0.33);
+
+bodyG.add(ellipsoid(TORSO, TORSO_R, M.coatTan));
+bodyG.add(ellipsoid(CHEST, CHEST_R, M.coatCream));
+bodyG.add(ellipsoid(NECK, NECK_R, M.coatTan));
+bodyG.add(ellipsoid(HAUNCH_L, HAUNCH_RAD, M.coatTan));
+bodyG.add(ellipsoid(HAUNCH_R, HAUNCH_RAD, M.coatTan));
+
+// front legs
+const SH_L = V(0.20, 1.00, 0.16), FOOT_L = V(0.22, 0.10, 0.26);
+const SH_R = V(-0.20, 1.00, 0.16), FOOT_R = V(-0.22, 0.10, 0.26);
+bodyG.add(capsuleBetween(SH_L, FOOT_L, 0.082, M.coatTan));
+bodyG.add(capsuleBetween(SH_R, FOOT_R, 0.082, M.coatTan));
+
+// paws
+bodyG.add(ellipsoid(V(0.22, 0.075, 0.30), V(0.085, 0.055, 0.115), M.coatTan));
+bodyG.add(ellipsoid(V(-0.22, 0.075, 0.30), V(0.085, 0.055, 0.115), M.coatTan));
+bodyG.add(ellipsoid(V(0.40, 0.065, 0.16), V(0.095, 0.055, 0.125), M.coatTan));
+bodyG.add(ellipsoid(V(-0.40, 0.065, 0.16), V(0.095, 0.055, 0.125), M.coatTan));
+
+/* ---------- tail ---------- */
+
+const tailCurve = new THREE.CatmullRomCurve3([
+  V(0, 0.95, -0.50),
+  V(0.02, 1.04, -0.76),
+  V(0.02, 1.26, -0.92),
+  V(0.00, 1.52, -0.88),
+  V(-0.02, 1.68, -0.72),
+]);
+{
+  const pts = tailCurve.getPoints(18);
+  const g = sweep(
+    pts,
+    t => 0.075 * (1 - 0.55 * t) + 0.004,
+    t => 0.075 * (1 - 0.55 * t) + 0.004,
+    { radial: 12 }
+  );
+  const m = new THREE.Mesh(g, M.coatTan);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  addTo(tailG, m, P_TAIL);
+}
+
+/* ---------- head ---------- */
+
+addTo(headG, ellipsoid(HEAD, HEAD_R, M.coatTan), P_HEAD);
+addTo(headG, ellipsoid(MUZ, MUZ_R, M.coatMuz), P_HEAD);
+
+// nose
+addTo(headG, ellipsoid(NOSE, V(0.098, 0.086, 0.080), M.nose, 24, 18), P_HEAD);
+addTo(headG, ellipsoid(V(0.042, 1.708, 0.722), V(0.025, 0.021, 0.020), M.nose, 14, 12), P_HEAD);
+addTo(headG, ellipsoid(V(-0.042, 1.708, 0.722), V(0.025, 0.021, 0.020), M.nose, 14, 12), P_HEAD);
+
+// eyes
+addTo(headG, ellipsoid(EYE_L, V(0.058, 0.058, 0.058), M.eye, 24, 18), P_HEAD);
+addTo(headG, ellipsoid(EYE_R, V(0.058, 0.058, 0.058), M.eye, 24, 18), P_HEAD);
+
+// open mouth cavity + lower jaw
+addTo(headG, ellipsoid(V(0, 1.550, 0.610), V(0.125, 0.080, 0.095), M.mouth), P_HEAD);
+addTo(headG, ellipsoid(V(0, 1.440, 0.520), V(0.115, 0.075, 0.175), M.coatMuz), P_HEAD);
+
+// ears
+for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
+  const c = V(sign * 0.47, 1.62, 0.02);
+  const r = V(0.13, 0.30, 0.21);
+  const g = new THREE.SphereGeometry(1, 26, 20);
+  g.scale(r.x, r.y, r.z);
+  g.rotateZ(sign * -0.16);        // rotate about its own centre first
+  g.translate(c.x, c.y, c.z);
+  const earBase = new THREE.Mesh(g, M.coatTan);
+  earBase.castShadow = true;
+  earBase.receiveShadow = true;
+  addTo(grp, earBase, pivot);
+}
+
+/* ---------- tongue ---------- */
+
+const tonguePts = new THREE.CatmullRomCurve3([
+  V(0, 1.535, 0.52),
+  V(0, 1.500, 0.628),
+  V(0, 1.440, 0.688),
+  V(0, 1.362, 0.708),
+  V(0, 1.292, 0.686),
+]).getPoints(22);
+
+{
+  const g = sweep(
+    tonguePts,
+    t => 0.034 + 0.048 * Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5) * (1 - 0.15 * t) + 0.003,
+    t => 0.020 + 0.018 * Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5) * (1 - 0.2 * t) + 0.002,
+    { radial: 16, groove: 0.12 }
+  );
+  const m = new THREE.Mesh(g, M.tongue);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  addTo(tongueG, m, P_TONGUE);
+}
+
+/* ================================================================== */
+/*  Fur passes                                                         */
+/* ================================================================== */
+
+const EYE_AVOID = [
+  { p: EYE_L.clone(), r: 0.086 },
+  { p: EYE_R.clone(), r: 0.086 },
+];
+const NOSE_AVOID = [{ p: NOSE.clone(), r: 0.105 }];
+const MUZZLE_AVOID = EYE_AVOID.concat(NOSE_AVOID);
+const FACE_AVOID = MUZZLE_AVOID;
+
+// the front of the face stays clear of long fur (direction space)
+const FACE_ZONE = d => d.z > 0.52 && d.y < 0.40 && Math.abs(d.x) < 0.62;
+
+/* ---- head mop: the big cream curly top ---- */
+{
+  const f = new FurBuilder();
+
+  // the crown: fluffy curls that stand up before falling
+  scatterFur(f, {
+    center: HEAD, radii: HEAD_R,
+    count: 880,
+    r0: 0.0125, r1: 0.0022,
+    segments: 5,
+    flow: 0.80, lift: 0.09, puff: 0.15, hang: 0.05, wobble: 0.42, curl: 0.55,
+    colorFn: () => pickColor(PAL.cream, 0.045),
+    dirFilter: d => d.y > 0.42 && !FACE_ZONE(d),
+    blockDir: FACE_ZONE,
+    blockJitter: 0.12,
+  });
+
+  // the mop hanging round the sides
+  scatterFur(f, {
+    center: HEAD, radii: HEAD_R,
+    count: 900,
+    r0: 0.0125, r1: 0.0022,
+    segments: 5,
+    flow: 1.15, lift: 0.10, puff: 0.10, hang: 0.05, wobble: 0.34, curl: 0.42,
+    colorFn: () => (Math.random() < 0.28
+      ? pickColor(PAL.apricot, 0.06)
+      : pickColor(PAL.cream, 0.05)),
+    dirFilter: d => d.y > 0.05 && d.y <= 0.42 && !FACE_ZONE(d),
+    blockDir: FACE_ZONE,
+    blockJitter: 0.14,
+    avoid: EYE_AVOID,
+  });
+
+  // cheeks / jaw / back of head
+  scatterFur(f, {
+    center: HEAD, radii: HEAD_R,
+    count: 820,
+    r0: 0.0125, r1: 0.0022,
+    segments: 5,
+    flow: 1.0, lift: 0.085, puff: 0.06, hang: 0.03, wobble: 0.32, curl: 0.36,
+    colorFn: () => (Math.random() < 0.35
+      ? pickColor(PAL.cream, 0.055)
+      : pickColor(PAL.apricot, 0.065)),
+    dirFilter: d => d.y <= 0.05 && !FACE_ZONE(d),
+    blockDir: FACE_ZONE,
+    blockJitter: 0.14,
+    avoid: EYE_AVOID,
+  });
+
+  // bangs: a fringe that parts around the eyes and nose bridge
+  scatterFur(f, {
+    center: HEAD, radii: HEAD_R,
+    count: 300,
+    r0: 0.0120, r1: 0.0022,
+    segments: 5,
+    flow: 1.35, lift: 0.09, puff: 0.07, hang: 0.05, wobble: 0.30, curl: 0.36, lenScale: 0.78,
+    colorFn: () => pickColor(PAL.cream, 0.05),
+    dirFilter: d => FACE_ZONE(d) && d.y > 0.22,
+    blockDir: d => d.z > 0.30 && d.y < 0.30,
+    avoid: FACE_AVOID,
+  });
+
+  // short face fur so the brow isn't bald
+  scatterFur(f, {
+    center: HEAD, radii: HEAD_R,
+    count: 4000,
+    r0: 0.0090, r1: 0.0018,
+    segments: 3,
+    flow: 0.95, lift: 0.03, wobble: 0.38, curl: 0.34, lenScale: 0.26,
+    colorFn: () => pickColor(PAL.apricotLight, 0.04),
+    dirFilter: d => d.z > 0.28,
+    avoid: FACE_AVOID,
+  });
+
+  // muzzle fur + beard
+  scatterFur(f, {
+    center: MUZ, radii: MUZ_R,
+    count: 1400,
+    r0: 0.0085, r1: 0.0018,
+    segments: 3,
+    flow: 1.0, lift: 0.035, wobble: 0.34, curl: 0.32, lenScale: 0.28,
+    colorFn: d => (d.y < -0.15 ? pickColor(PAL.cream, 0.05) : pickColor(PAL.apricotLight, 0.04)),
+    dirFilter: d => d.z > -0.25,
+    avoid: MUZZLE_AVOID,
+  });
+
+  const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  addTo(headG, mesh, P_HEAD);
+}
+
+/* ---- ears ---- */
+for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
+  const f = new FurBuilder();
+  const earC = V(sign * 0.47, 1.62, 0.02);
+  const earR = V(0.13, 0.30, 0.21);
+
+  // crown of the ear: fluffy curls so the top doesn't go bald
+  scatterFur(f, {
+    center: earC, radii: earR,
+    count: 320,
+    r0: 0.0120, r1: 0.0022,
+    segments: 5,
+    flow: 0.70, lift: 0.09, puff: 0.16, wobble: 0.42, curl: 0.50,
+    colorFn: () => (Math.random() < 0.4
+      ? pickColor(PAL.cream, 0.055)
+      : pickColor(PAL.apricot, 0.065)),
+    dirFilter: d => d.y > 0.25,
+  });
+
+  scatterFur(f, {
+    center: earC, radii: earR,
+    count: 800,
+    r0: 0.0120, r1: 0.0022,
+    segments: 5,
+    flow: 1.15, lift: 0.09, puff: 0.12, hang: 0.09, wobble: 0.36, curl: 0.42,
+    colorFn: () => (Math.random() < 0.45
+      ? pickColor(PAL.cream, 0.055)
+      : pickColor(PAL.apricot, 0.065)),
+    dirFilter: d => d.y <= 0.25,
+  });
+  const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  addTo(grp, mesh, pivot);
+}
+
+/* ---- body ---- */
+{
+  const f = new FurBuilder();
+
+  scatterFur(f, {
+    center: TORSO, radii: TORSO_R,
+    count: 950,
+    r0: 0.0135, r1: 0.0024,
+    segments: 5,
+    flow: 1.0, lift: 0.085, puff: 0.05, wobble: 0.32, curl: 0.34,
+    colorFn: () => (Math.random() < 0.5
+      ? pickColor(PAL.apricot, 0.055)
+      : pickColor(PAL.apricotLight, 0.045)),
+  });
+
+  scatterFur(f, {
+    center: CHEST, radii: CHEST_R,
+    count: 640,
+    r0: 0.0130, r1: 0.0024,
+    segments: 5,
+    flow: 1.05, lift: 0.09, puff: 0.06, wobble: 0.32, curl: 0.34,
+    colorFn: () => pickColor(PAL.cream, 0.05),
+    dirFilter: d => d.z > -0.4,
+  });
+
+  for (const haunch of [HAUNCH_L, HAUNCH_R]) {
+    scatterFur(f, {
+      center: haunch, radii: HAUNCH_RAD,
+      count: 400,
+      r0: 0.0135, r1: 0.0024,
+      segments: 5,
+      flow: 1.0, lift: 0.085, puff: 0.05, wobble: 0.32, curl: 0.34,
+      colorFn: () => pickColor(PAL.apricot, 0.055),
+    });
+  }
+
+  for (const sign of [1, -1]) {
+    scatterFur(f, {
+      center: V(sign * 0.22, 0.34, 0.24),
+      radii: V(0.10, 0.30, 0.12),
+      count: 330,
+      r0: 0.0110, r1: 0.0022,
+      segments: 4,
+      flow: 1.0, lift: 0.08, wobble: 0.30, curl: 0.30, lenScale: 0.55,
+      colorFn: () => pickColor(PAL.apricotLight, 0.05),
+    });
+  }
+
+  const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  bodyG.add(mesh);
+}
+
+/* ---- tail fur ---- */
+{
+  const f = new FurBuilder();
+  for (let i = 0; i < 90; i++) {
+    const t = Math.random();
+    const p = tailCurve.getPointAt(Math.min(0.999, t));
+    const dir = new THREE.Vector3(
+      Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5
+    ).normalize();
+    const pts = [p.clone()];
+    let cur = p.clone();
+    const v = dir.clone();
+    const len = 0.14 + Math.random() * 0.12;
+    const segs = 4;
+    const step = len / (segs - 1);
+    for (let s = 1; s < segs; s++) {
+      v.y -= 0.3;
+      v.x += (Math.random() - 0.5) * 0.4;
+      v.z += (Math.random() - 0.5) * 0.4;
+      v.normalize();
+      cur.addScaledVector(v, step);
+      pts.push(cur.clone());
+    }
+    f.addStrand(pts, 0.020, 0.0035, pickColor(PAL.apricot, 0.07));
+  }
+  const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
+  mesh.castShadow = true;
+  addTo(tailG, mesh, P_TAIL);
+}
+
+/* ================================================================== */
+/*  Camera views                                                       */
+/* ================================================================== */
+
+const VIEWS = {
+  avatar: { pos: V(0.0, 1.84, 2.62), target: V(0.0, 1.80, 0.45), fov: 40 },
+  three:  { pos: V(1.55, 1.98, 1.95), target: V(0.0, 1.74, 0.20), fov: 40 },
+  full:   { pos: V(2.60, 1.60, 3.60), target: V(0.0, 1.02, 0.00), fov: 42 },
+};
+
+let camTween = null;
+
+function setView(name, instant = false) {
+  const v = VIEWS[name];
+  if (!v) return;
+  floor.visible = name === 'full';
+  document.querySelectorAll('#ui button[data-view]').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === name);
+  });
+  if (instant) {
+    camera.position.copy(v.pos);
+    controls.target.copy(v.target);
+    camera.fov = v.fov;
+    camera.updateProjectionMatrix();
+    controls.update();
+    camTween = null;
+    return;
+  }
+  camTween = {
+    t: 0,
+    fromPos: camera.position.clone(),
+    toPos: v.pos.clone(),
+    fromTarget: controls.target.clone(),
+    toTarget: v.target.clone(),
+    fromFov: camera.fov,
+    toFov: v.fov,
+  };
+}
+
+document.querySelectorAll('#ui button[data-view]').forEach(b => {
+  b.addEventListener('click', () => setView(b.dataset.view));
+});
+
+const spinBtn = document.getElementById('spin');
+spinBtn.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate;
+  controls.autoRotateSpeed = 1.4;
+  spinBtn.classList.toggle('active', controls.autoRotate);
+});
+
+controls.addEventListener('start', () => { camTween = null; });
+
+setView(PARAMS.get('view') || 'avatar', true);
+
+/* ================================================================== */
+/*  Animation                                                          */
+/* ================================================================== */
+
+const clock = new THREE.Clock();
+
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  // gentle idle: head bob + sniff
+  headG.rotation.x = Math.sin(t * 1.15) * 0.022 - 0.01;
+  headG.rotation.y = Math.sin(t * 0.63) * 0.055;
+  headG.rotation.z = Math.sin(t * 0.87 + 1.2) * 0.02;
+
+  // breathing
+  const br = Math.sin(t * 1.5) * 0.5 + 0.5;
+  bodyG.scale.set(1 + br * 0.006, 1 + br * 0.014, 1 + br * 0.008);
+
+  // ears sway
+  const es = Math.sin(t * 1.15 + 0.4) * 0.05;
+  earLG.rotation.z = 0.06 + es;
+  earRG.rotation.z = -0.06 - es;
+  earLG.rotation.x = Math.sin(t * 0.9) * 0.04;
+  earRG.rotation.x = Math.sin(t * 0.9 + 0.8) * 0.04;
+
+  // panting tongue
+  tongueG.rotation.x = Math.sin(t * 9.0) * 0.035 + 0.03;
+  tongueG.position.y = P_TONGUE.y + Math.sin(t * 9.0 + 1) * 0.012 - P_HEAD.y;
+
+  // happy tail wag
+  tailG.rotation.y = Math.sin(t * 5.5) * 0.17;
+  tailG.rotation.z = Math.sin(t * 2.7) * 0.06;
+
+  // camera tween
+  if (camTween) {
+    camTween.t = Math.min(1, camTween.t + dt * 2.2);
+    const e = 1 - Math.pow(1 - camTween.t, 3);
+    camera.position.lerpVectors(camTween.fromPos, camTween.toPos, e);
+    controls.target.lerpVectors(camTween.fromTarget, camTween.toTarget, e);
+    camera.fov = THREE.MathUtils.lerp(camTween.fromFov, camTween.toFov, e);
+    camera.updateProjectionMatrix();
+    if (camTween.t >= 1) camTween = null;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+if (STILL > 0) {
+  let n = 0;
+  renderer.setAnimationLoop(() => {
+    tick();
+    if (++n >= STILL) renderer.setAnimationLoop(null);
+  });
+} else {
+  renderer.setAnimationLoop(tick);
+}
+
+/* ================================================================== */
+/*  Resize                                                             */
+/* ================================================================== */
+
+addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
