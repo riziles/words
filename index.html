@@ -9,25 +9,86 @@
   #app { position: fixed; inset: 0; }
   #ui {
     position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-    display: flex; gap: 8px; z-index: 10;
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; z-index: 10;
+    max-width: calc(100vw - 24px);
     font: 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   }
   #ui button {
     appearance: none; border: 1px solid rgba(255,255,255,.22);
     background: rgba(18,22,26,.55); color: #f2ece1;
-    padding: 9px 14px; border-radius: 999px; cursor: pointer;
+    padding: 9px 13px; border-radius: 999px; cursor: pointer;
     white-space: nowrap;
     backdrop-filter: blur(8px); transition: background .15s, border-color .15s;
   }
   #ui button:hover { background: rgba(40,46,52,.72); border-color: rgba(255,255,255,.4); }
   #ui button.active { background: rgba(240,206,140,.9); color: #201a12; border-color: transparent; }
   #ui button#santa.active { background: rgba(206,38,44,.94); color: #fff8ee; border-color: rgba(255,224,160,.65); }
+  #ui button#ski.active { background: rgba(37,132,196,.94); color: #fff; border-color: rgba(210,240,255,.7); }
   #ui button#rec.recording { background: rgba(220,38,38,.95); color: #fff; border-color: rgba(255,255,255,.7); }
   #hint {
     position: fixed; left: 18px; bottom: 22px; z-index: 10;
     font: 12px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     color: rgba(255,255,255,.65); text-shadow: 0 1px 4px rgba(0,0,0,.6);
     pointer-events: none;
+  }
+  #ski-hud {
+    position: fixed; top: 14px; left: 14px; right: 14px; z-index: 20;
+    display: none; justify-content: space-between; align-items: center; gap: 10px;
+    font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    color: #fff; pointer-events: none;
+  }
+  #ski-hud.show { display: flex; }
+  .ski-pill {
+    background: rgba(14,24,36,.62); border: 1px solid rgba(255,255,255,.24);
+    backdrop-filter: blur(10px); padding: 9px 14px; border-radius: 999px;
+    display: flex; align-items: center; gap: 12px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.22);
+  }
+  .ski-pill span.dim { opacity: .68; font-weight: 500; font-size: 12px; }
+  #ski-exit {
+    pointer-events: auto; appearance: none; cursor: pointer;
+    background: rgba(14,24,36,.68); color: #fff;
+    border: 1px solid rgba(255,255,255,.28); border-radius: 999px;
+    padding: 9px 14px; font: 600 13px/1 inherit; backdrop-filter: blur(10px);
+  }
+  #ski-exit:hover { background: rgba(34,48,64,.82); }
+  #ski-tip {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 20;
+    display: none; pointer-events: none;
+    background: rgba(14,24,36,.52); color: rgba(255,255,255,.9);
+    border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(8px);
+    padding: 8px 15px; border-radius: 999px; white-space: nowrap;
+    font: 500 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  #ski-tip.show { display: block; }
+  #ski-over {
+    position: fixed; inset: 0; z-index: 30;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(10,18,28,.45); backdrop-filter: blur(6px);
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  #ski-over.show { display: flex; }
+  .ski-card {
+    background: rgba(18,28,40,.9); color: #f6f2ea;
+    border: 1px solid rgba(255,255,255,.22); border-radius: 22px;
+    padding: 24px 28px; text-align: center; min-width: 240px; max-width: 86vw;
+    box-shadow: 0 18px 48px rgba(0,0,0,.45);
+  }
+  .ski-card h2 { margin: 0 0 8px; font-size: 22px; }
+  .ski-card p { margin: 4px 0; opacity: .88; }
+  .ski-actions { display: flex; gap: 10px; justify-content: center; margin-top: 18px; }
+  .ski-actions button {
+    appearance: none; border: 0; border-radius: 999px; cursor: pointer;
+    padding: 11px 18px; font: 600 14px/1 inherit;
+  }
+  #ski-retry { background: #2c96dd; color: #fff; }
+  #ski-retry:hover { background: #3aa5ec; }
+  #ski-quit { background: rgba(255,255,255,.14); color: #f2ece1; }
+  #ski-quit:hover { background: rgba(255,255,255,.24); }
+  @media (max-width: 600px) {
+    #ui { bottom: 12px; gap: 6px; }
+    #ui button { padding: 8px 11px; font-size: 12px; }
+    #hint { display: none; }
   }
 </style>
 </head>
@@ -40,7 +101,28 @@
   <button data-view="full">Full body</button>
   <button id="spin">Auto-rotate</button>
   <button id="santa">🎅 Dance</button>
+  <button id="ski">⛷️ Ski</button>
   <button id="rec">⏺ Record</button>
+</div>
+<div id="ski-hud">
+  <div class="ski-pill">
+    <span>⛷️ <strong id="ski-score">0</strong></span>
+    <span>🦴 <strong id="ski-treats">0</strong></span>
+    <span class="dim">Best <strong id="ski-best">0</strong></span>
+  </div>
+  <button id="ski-exit">✕ Exit</button>
+</div>
+<div id="ski-tip">Drag or tap left/right · ← → keys</div>
+<div id="ski-over">
+  <div class="ski-card">
+    <h2>❄️ Wipeout!</h2>
+    <p>Score: <strong id="ski-final-score">0</strong> · Treats: <strong id="ski-final-treats">0</strong></p>
+    <p style="font-size:13px;opacity:.7">Best: <strong id="ski-final-best">0</strong></p>
+    <div class="ski-actions">
+      <button id="ski-retry">⛷️ Ski Again</button>
+      <button id="ski-quit">Back</button>
+    </div>
+  </div>
 </div>
 
 <script type="importmap">
@@ -1588,6 +1670,243 @@ for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
 }
 
 /* ================================================================== */
+/*  Ski minigame — 3D skis, snowy downhill slope, obstacles & treats  */
+/* ================================================================== */
+
+const SLOPE_ANGLE = 0.16;
+const SLOPE_TAN = Math.tan(SLOPE_ANGLE);
+const slopeY = z => z * SLOPE_TAN;
+const SKI_HALF_W = 5.4;
+
+// 3D skis + cozy red scarf attached to the dog (visible only in ski mode)
+const skiGearG = new THREE.Group();
+skiGearG.visible = false;
+dog.add(skiGearG);
+{
+  const skiRedMat = new THREE.MeshStandardMaterial({ color: 0xd4262e, roughness: 0.32, metalness: 0.15 });
+  const skiGoldMat = new THREE.MeshStandardMaterial({ color: 0xf4c552, roughness: 0.35, metalness: 0.45 });
+  const scarfMat = new THREE.MeshStandardMaterial({ color: 0x1e88d4, roughness: 0.9 });
+
+  for (const sign of [-1, 1]) {
+    const skiG = new THREE.Group();
+    skiG.position.set(sign * 0.27, 0.025, 0.08);
+
+    // Main ski board (slightly longer tail so the skis pop clearly in chase view)
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.034, 1.65), skiRedMat);
+    board.position.z = -0.08;
+    board.castShadow = true;
+    board.receiveShadow = true;
+    skiG.add(board);
+
+    // Racing stripe
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.038, 1.50), skiGoldMat);
+    stripe.position.z = -0.08;
+    skiG.add(stripe);
+
+    // Upturned front ski tip (+Z is dog forward)
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.030, 0.28), skiRedMat);
+    tip.position.set(0, 0.068, 0.78);
+    tip.rotation.x = -0.52;
+    tip.castShadow = true;
+    skiG.add(tip);
+
+    skiGearG.add(skiG);
+  }
+
+  // Cozy blue knit ski scarf around the neck
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.068, 12, 28), scarfMat);
+  scarf.position.set(0, 1.34, 0.04);
+  scarf.rotation.x = Math.PI * 0.5 + 0.12;
+  scarf.castShadow = true;
+  skiGearG.add(scarf);
+}
+
+// Snowy downhill slope world (hidden outside ski mode)
+const skiWorldG = new THREE.Group();
+skiWorldG.visible = false;
+scene.add(skiWorldG);
+
+function makeSlopeTexture() {
+  const s = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d');
+  g.fillStyle = '#eef6fb';
+  g.fillRect(0, 0, s, s);
+  // Subtle groomed corduroy ski tracks
+  for (let x = 0; x < s; x += 16) {
+    g.fillStyle = (x % 32 === 0) ? 'rgba(182, 212, 232, 0.22)' : 'rgba(255, 255, 255, 0.35)';
+    g.fillRect(x, 0, 6, s);
+  }
+  // Soft snow sparkles
+  for (let i = 0; i < 420; i++) {
+    g.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.85)' : 'rgba(170,205,228,0.28)';
+    const r = 1 + (i % 3);
+    g.beginPath();
+    g.arc(rand() * s, rand() * s, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(6, 22);
+  return t;
+}
+
+const slopeTex = makeSlopeTexture();
+const slopeMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(36, 92),
+  new THREE.MeshStandardMaterial({ map: slopeTex, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.45 })
+);
+slopeMesh.position.set(0, slopeY(-24), -24);
+slopeMesh.rotation.x = -Math.PI * 0.5 - SLOPE_ANGLE;
+slopeMesh.receiveShadow = true;
+skiWorldG.add(slopeMesh);
+
+// Pooled obstacles (snowy pines + boulders) & collectible golden bones
+const skiObstacles = [];
+const skiTreats = [];
+{
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.95 });
+  const pineMat = new THREE.MeshStandardMaterial({ color: 0x1f5a38, roughness: 0.88 });
+  const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xf4f9fc, roughness: 0.92 });
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x6f7c88, roughness: 0.94 });
+  const boneMat = new THREE.MeshStandardMaterial({
+    color: 0xffcf48, emissive: 0x7a4b00, emissiveIntensity: 0.35, roughness: 0.25, metalness: 0.4,
+  });
+
+  function makePineTree() {
+    const g = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.65, 8), trunkMat);
+    trunk.position.y = 0.32;
+    trunk.castShadow = true;
+    g.add(trunk);
+    const tiers = [
+      { y: 0.95, r: 0.82, h: 1.15 },
+      { y: 1.60, r: 0.64, h: 1.00 },
+      { y: 2.15, r: 0.42, h: 0.82 },
+    ];
+    for (const tr of tiers) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(tr.r, tr.h, 9), pineMat);
+      cone.position.y = tr.y;
+      cone.castShadow = true;
+      g.add(cone);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(tr.r * 0.64, tr.h * 0.46, 9), snowCapMat);
+      cap.position.y = tr.y + tr.h * 0.28;
+      g.add(cap);
+    }
+    return g;
+  }
+
+  function makeBoulder() {
+    const g = new THREE.Group();
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.56, 0), rockMat);
+    rock.scale.set(1.15, 0.72, 1.0);
+    rock.position.y = 0.30;
+    rock.castShadow = true;
+    g.add(rock);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.44, 10, 8), snowCapMat);
+    cap.scale.set(1.1, 0.35, 0.95);
+    cap.position.y = 0.56;
+    g.add(cap);
+    return g;
+  }
+
+  function makeBoneTreat() {
+    const g = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.46, 10), boneMat);
+    shaft.rotation.z = Math.PI * 0.5;
+    g.add(shaft);
+    const knobGeo = new THREE.SphereGeometry(0.105, 10, 8);
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const k = new THREE.Mesh(knobGeo, boneMat);
+        k.position.set(sx * 0.24, sy * 0.08, 0);
+        g.add(k);
+      }
+    }
+    g.rotation.z = 0.35;
+    return g;
+  }
+
+  // 20 pooled obstacles (mix of pine trees and boulders)
+  for (let i = 0; i < 20; i++) {
+    const isTree = i < 15;
+    const mesh = isTree ? makePineTree() : makeBoulder();
+    const scale = isTree ? randRange(0.85, 1.25) : randRange(0.85, 1.15);
+    mesh.scale.setScalar(scale);
+    skiWorldG.add(mesh);
+    skiObstacles.push({ mesh, x: 0, z: -50, radius: isTree ? 0.55 * scale : 0.52 * scale });
+  }
+
+  // Side border forest trees lining the left & right edges of the run
+  for (let i = 0; i < 24; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const tree = makePineTree();
+    const sc = randRange(1.0, 1.55);
+    tree.scale.setScalar(sc);
+    const z = -54 + (i / 24) * 60;
+    const x = side * (SKI_HALF_W + 1.4 + rand() * 3.8);
+    tree.position.set(x, slopeY(z), z);
+    skiWorldG.add(tree);
+    skiObstacles.push({ mesh: tree, x, z, radius: 0, border: true, side });
+  }
+
+  // 7 pooled golden bone treats
+  for (let i = 0; i < 7; i++) {
+    const mesh = makeBoneTreat();
+    skiWorldG.add(mesh);
+    skiTreats.push({ mesh, x: 0, z: -50, active: true });
+  }
+}
+
+// Retro Web Audio SFX for treats & wipeout
+const skiSfx = (() => {
+  let ctx = null;
+  function ensure() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+  }
+  return {
+    treat() {
+      ensure();
+      const now = ctx.currentTime;
+      [660, 880, 1320].forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now + idx * 0.055);
+        g.gain.setValueAtTime(0.001, now + idx * 0.055);
+        g.gain.linearRampToValueAtTime(0.16, now + idx * 0.055 + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.18);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + idx * 0.055);
+        osc.stop(now + idx * 0.055 + 0.19);
+      });
+    },
+    bonk() {
+      ensure();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(65, now + 0.28);
+      g.gain.setValueAtTime(0.20, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.32);
+    },
+  };
+})();
+
+/* ================================================================== */
 /*  Santa hat + festive snowfall (toggled by Santa Dance button)      */
 /* ================================================================== */
 
@@ -1994,6 +2313,152 @@ function setSantaMode(on, playAudio = true, instantCam = false) {
 
 santaBtn.addEventListener('click', () => setSantaMode(!santaMode, true, false));
 
+/* ---- Ski Minigame controller & mobile-first touch/keyboard input ---- */
+const skiBtn = document.getElementById('ski');
+const skiHud = document.getElementById('ski-hud');
+const skiTip = document.getElementById('ski-tip');
+const skiOver = document.getElementById('ski-over');
+const skiScoreEl = document.getElementById('ski-score');
+const skiTreatsEl = document.getElementById('ski-treats');
+const skiBestEl = document.getElementById('ski-best');
+const skiFinalScoreEl = document.getElementById('ski-final-score');
+const skiFinalTreatsEl = document.getElementById('ski-final-treats');
+const skiFinalBestEl = document.getElementById('ski-final-best');
+const uiBar = document.getElementById('ui');
+const hintEl = document.getElementById('hint');
+
+const ski = {
+  active: false,
+  over: false,
+  x: 0,
+  vx: 0,
+  speed: 11.5,
+  dist: 0,
+  treats: 0,
+  score: 0,
+  best: Number(localStorage.getItem('shaggy_ski_best') || 0),
+  wipeoutT: 0,
+  keys: { left: false, right: false },
+  pointerDown: false,
+  pointerId: null,
+  pointerX: 0,
+  dragTargetX: null,
+  tapSteer: 0,
+};
+skiBestEl.textContent = ski.best;
+
+function resetSkiRun() {
+  ski.over = false;
+  ski.x = 0;
+  ski.vx = 0;
+  ski.speed = 11.5;
+  ski.dist = 0;
+  ski.treats = 0;
+  ski.score = 0;
+  ski.wipeoutT = 0;
+  ski.dragTargetX = null;
+  ski.tapSteer = 0;
+  skiOver.classList.remove('show');
+  skiScoreEl.textContent = '0';
+  skiTreatsEl.textContent = '0';
+  skiBestEl.textContent = ski.best;
+
+  // Place main obstacles evenly down the slope starting safely ahead
+  let idx = 0;
+  for (const ob of skiObstacles) {
+    if (ob.border) continue;
+    ob.z = -14 - idx * 2.6 - Math.random() * 1.4;
+    ob.x = (Math.random() * 2 - 1) * (SKI_HALF_W - 0.5);
+    ob.mesh.position.set(ob.x, slopeY(ob.z), ob.z);
+    idx++;
+  }
+  for (let i = 0; i < skiTreats.length; i++) {
+    const tr = skiTreats[i];
+    tr.z = -16 - i * 7.5 - Math.random() * 2.5;
+    tr.x = (Math.random() * 2 - 1) * (SKI_HALF_W - 0.9);
+    tr.active = true;
+    tr.mesh.visible = true;
+    tr.mesh.position.set(tr.x, slopeY(tr.z) + 0.55, tr.z);
+  }
+}
+
+function setSkiMode(on) {
+  ski.active = on;
+  skiBtn.classList.toggle('active', on);
+  skiWorldG.visible = on;
+  skiGearG.visible = on;
+  snowPoints.visible = on || santaMode;
+  skiHud.classList.toggle('show', on);
+  skiTip.classList.toggle('show', on);
+  uiBar.style.display = on ? 'none' : '';
+  hintEl.style.display = on ? 'none' : '';
+  controls.enabled = !on;
+  renderer.domElement.style.touchAction = on ? 'none' : '';
+
+  if (on) {
+    floor.visible = false;
+    camTween = null;
+    resetSkiRun();
+    camera.fov = window.innerWidth < 600 ? 60 : 52;
+    camera.position.set(0, 4.6, 6.2);
+    camera.lookAt(0, -1.1, -10.5);
+    camera.updateProjectionMatrix();
+  } else {
+    skiOver.classList.remove('show');
+    dog.position.set(0, 0, 0);
+    dog.rotation.set(0, 0, 0);
+    setView(currentView, false);
+  }
+}
+
+skiBtn.addEventListener('click', () => setSkiMode(!ski.active));
+document.getElementById('ski-exit').addEventListener('click', () => setSkiMode(false));
+document.getElementById('ski-quit').addEventListener('click', () => setSkiMode(false));
+document.getElementById('ski-retry').addEventListener('click', () => resetSkiRun());
+
+// Keyboard controls
+addEventListener('keydown', e => {
+  if (!ski.active) return;
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') ski.keys.left = true;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') ski.keys.right = true;
+  if ((e.key === ' ' || e.key === 'Enter') && ski.over) resetSkiRun();
+  if (e.key === 'Escape') setSkiMode(false);
+});
+addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') ski.keys.left = false;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') ski.keys.right = false;
+});
+
+// Mobile-friendly touch & pointer drag/tap steering on the canvas
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!ski.active || ski.over) return;
+  ski.pointerDown = true;
+  ski.pointerId = e.pointerId;
+  ski.pointerX = e.clientX;
+  // Immediate tap steering toward left/right half of screen
+  ski.tapSteer = e.clientX < window.innerWidth * 0.5 ? -1 : 1;
+  ski.dragTargetX = null;
+  skiTip.classList.remove('show');
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!ski.active || !ski.pointerDown || e.pointerId !== ski.pointerId || ski.over) return;
+  const dx = e.clientX - ski.pointerX;
+  if (Math.abs(dx) > 4) {
+    ski.tapSteer = 0;
+    const norm = (e.clientX / window.innerWidth) * 2 - 1;
+    ski.dragTargetX = THREE.MathUtils.clamp(norm * (SKI_HALF_W + 0.6), -SKI_HALF_W, SKI_HALF_W);
+  }
+});
+function endSkiPointer(e) {
+  if (e.pointerId !== ski.pointerId) return;
+  ski.pointerDown = false;
+  ski.pointerId = null;
+  ski.tapSteer = 0;
+  ski.dragTargetX = null;
+}
+renderer.domElement.addEventListener('pointerup', endSkiPointer);
+renderer.domElement.addEventListener('pointercancel', endSkiPointer);
+
 /* ---- Video + audio recorder (MediaRecorder) ---- */
 const recBtn = document.getElementById('rec');
 const canRecord = typeof MediaRecorder !== 'undefined' &&
@@ -2080,6 +2545,9 @@ if (PARAMS.has('santa')) {
 } else {
   setView(currentView, true);
 }
+if (PARAMS.has('ski')) {
+  setSkiMode(true);
+}
 
 controls.addEventListener('start', () => { camTween = null; });
 
@@ -2092,6 +2560,135 @@ const clock = new THREE.Clock();
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
+
+  if (ski.active) {
+    // --- SKI MINIGAME LOOP ---
+    if (!ski.over) {
+      // Progressive speed ramp
+      ski.speed = Math.min(24.0, ski.speed + dt * 0.28);
+
+      // Steering (keyboard, tap left/right, or direct touch drag)
+      let steer = 0;
+      if (ski.keys.left) steer -= 1;
+      if (ski.keys.right) steer += 1;
+      if (steer === 0 && ski.tapSteer !== 0) steer = ski.tapSteer;
+
+      if (ski.dragTargetX !== null) {
+        const diff = ski.dragTargetX - ski.x;
+        ski.vx = THREE.MathUtils.clamp(diff * 8.5, -10.5, 10.5);
+      } else {
+        const targetVx = steer * 8.8;
+        ski.vx += (targetVx - ski.vx) * Math.min(1, dt * 11.0);
+      }
+
+      ski.x = THREE.MathUtils.clamp(ski.x + ski.vx * dt, -SKI_HALF_W, SKI_HALF_W);
+      if (Math.abs(ski.x) >= SKI_HALF_W - 0.01) ski.vx *= 0.3;
+
+      // Scroll groomed snow texture
+      slopeTex.offset.y -= ski.speed * dt * 0.24;
+
+      // Update score from distance
+      ski.dist += ski.speed * dt;
+      const newScore = Math.floor(ski.dist * 2) + ski.treats * 50;
+      if (newScore !== ski.score) {
+        ski.score = newScore;
+        skiScoreEl.textContent = ski.score;
+      }
+
+      // Move obstacles & check collisions
+      for (const ob of skiObstacles) {
+        ob.z += ski.speed * dt;
+        if (ob.z > 7) {
+          ob.z = -52 - Math.random() * 8;
+          ob.x = ob.border
+            ? ob.side * (SKI_HALF_W + 1.4 + Math.random() * 3.8)
+            : (Math.random() * 2 - 1) * (SKI_HALF_W - 0.45);
+        }
+        ob.mesh.position.set(ob.x, slopeY(ob.z), ob.z);
+
+        if (!ob.border && Math.abs(ob.z) < 0.72) {
+          const dx = ob.x - ski.x;
+          if (Math.abs(dx) < ob.radius + 0.36) {
+            ski.over = true;
+            ski.wipeoutT = 0;
+            skiSfx.bonk();
+            if (ski.score > ski.best) {
+              ski.best = ski.score;
+              localStorage.setItem('shaggy_ski_best', String(ski.best));
+            }
+            skiFinalScoreEl.textContent = ski.score;
+            skiFinalTreatsEl.textContent = ski.treats;
+            skiFinalBestEl.textContent = ski.best;
+            skiBestEl.textContent = ski.best;
+            skiOver.classList.add('show');
+          }
+        }
+      }
+
+      // Move & collect golden bone treats
+      for (const tr of skiTreats) {
+        tr.z += ski.speed * dt;
+        if (tr.z > 6) {
+          tr.z = -48 - Math.random() * 14;
+          tr.x = (Math.random() * 2 - 1) * (SKI_HALF_W - 0.85);
+          tr.active = true;
+          tr.mesh.visible = true;
+        }
+        tr.mesh.position.set(tr.x, slopeY(tr.z) + 0.55 + Math.sin(t * 4.5 + tr.x) * 0.12, tr.z);
+        tr.mesh.rotation.y = t * 2.8;
+
+        if (tr.active && Math.abs(tr.z) < 0.85 && Math.abs(tr.x - ski.x) < 0.92) {
+          tr.active = false;
+          tr.mesh.visible = false;
+          ski.treats++;
+          skiTreatsEl.textContent = ski.treats;
+          skiSfx.treat();
+        }
+      }
+
+      // Animate dog carving downhill!
+      const carve = THREE.MathUtils.clamp(ski.vx / 8.8, -1, 1);
+      dog.position.set(ski.x, 0.04 + Math.abs(Math.sin(t * 9.0)) * 0.04, 0);
+      dog.rotation.set(SLOPE_ANGLE, Math.PI - carve * 0.32, carve * 0.24);
+      headG.rotation.set(-0.08, -carve * 0.22, -carve * 0.14);
+      earLG.rotation.z = 0.22 + Math.sin(t * 14) * 0.12;
+      earRG.rotation.z = -0.22 - Math.sin(t * 14) * 0.12;
+      tailG.rotation.y = Math.sin(t * 11.5) * 0.32;
+      tongueG.rotation.x = Math.sin(t * 11) * 0.04 + 0.02;
+    } else {
+      // Funny cartoon wipeout tumble
+      ski.wipeoutT += dt;
+      const k = Math.min(1, ski.wipeoutT * 3.0);
+      dog.position.y = 0.25 * Math.sin(k * Math.PI);
+      dog.rotation.z = k * Math.PI * 0.45;
+      dog.rotation.x = SLOPE_ANGLE + k * 0.55;
+    }
+
+    // Smooth elevated chase camera so you can see clearly over the dog down the slope
+    const camTargetX = ski.x * 0.55;
+    camera.position.x += (camTargetX - camera.position.x) * Math.min(1, dt * 7.0);
+    camera.position.y = 4.6;
+    camera.position.z = 6.2;
+    camera.lookAt(ski.x * 0.72, -1.1, -10.5);
+
+    // Falling snow rushing past
+    if (snowPoints.visible) {
+      const arr = snowGeo.attributes.position.array;
+      for (let i = 0; i < SNOW_COUNT; i++) {
+        arr[i * 3 + 1] -= snowSpd[i] * dt * 1.4;
+        arr[i * 3 + 2] += (ski.over ? 0.5 : ski.speed * 0.45) * dt;
+        if (arr[i * 3 + 1] < -1.5 || arr[i * 3 + 2] > 5.5) {
+          arr[i * 3 + 1] = 3.8 + Math.random() * 1.5;
+          arr[i * 3 + 0] = ski.x + (Math.random() - 0.5) * 11.0;
+          arr[i * 3 + 2] = -14 - Math.random() * 10;
+        }
+      }
+      snowGeo.attributes.position.needsUpdate = true;
+    }
+
+    renderer.render(scene, camera);
+    return;
+  }
 
   // Smoothly blend into/out of festive dance mode
   const targetMix = santaMode ? 1 : 0;
