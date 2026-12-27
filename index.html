@@ -23,7 +23,7 @@
   #hint {
     position: fixed; left: 18px; bottom: 22px; z-index: 10;
     font: 12px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-    color: rgba(255,255,255,.6); text-shadow: 0 1px 4px rgba(0,0,0,.6);
+    color: rgba(255,255,255,.65); text-shadow: 0 1px 4px rgba(0,0,0,.6);
     pointer-events: none;
   }
 </style>
@@ -56,6 +56,20 @@ const PARAMS = new URLSearchParams(location.search);
 const STILL = Number(PARAMS.get('still')) || 0;
 
 /* ================================================================== */
+/*  Deterministic PRNG so the coat grooms identically every load      */
+/* ================================================================== */
+
+let _seed = Number(PARAMS.get('seed')) || 421337;
+function rand() {
+  _seed |= 0;
+  _seed = (_seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), 1 | _seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function randRange(a, b) { return a + (b - a) * rand(); }
+
+/* ================================================================== */
 /*  Renderer / scene                                                   */
 /* ================================================================== */
 
@@ -68,15 +82,15 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.92;
+renderer.toneMappingExposure = 0.96;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.05, 200);
-camera.position.set(0.05, 1.82, 1.85);
+const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.05, 200);
+camera.position.set(0.0, 1.80, 2.25);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 1.74, 0.14);
+controls.target.set(0, 1.72, 0.25);
 controls.enableDamping = true;
 controls.dampingFactor = 0.075;
 controls.minDistance = 0.7;
@@ -85,23 +99,34 @@ controls.maxPolarAngle = Math.PI * 0.53;
 controls.update();
 
 /* ================================================================== */
-/*  Sky + environment                                                  */
+/*  Sky + environment (golden hour coastal sky like reference)        */
 /* ================================================================== */
 
 function skyTexture() {
   const c = document.createElement('canvas');
-  c.width = 16; c.height = 1024;
+  c.width = 64; c.height = 1024;
   const g = c.getContext('2d');
   const grd = g.createLinearGradient(0, 0, 0, 1024);
-  grd.addColorStop(0.00, '#48788f');   // zenith
-  grd.addColorStop(0.28, '#7fa9b6');
-  grd.addColorStop(0.46, '#b9cfc7');
-  grd.addColorStop(0.58, '#e6dcc2');
-  grd.addColorStop(0.68, '#f8ddb0');   // warm haze
-  grd.addColorStop(0.80, '#e0bd88');
-  grd.addColorStop(1.00, '#a98a5f');
+  grd.addColorStop(0.00, '#4f8296');   // teal-blue zenith
+  grd.addColorStop(0.24, '#7aaab6');
+  grd.addColorStop(0.42, '#b6cfc9');
+  grd.addColorStop(0.54, '#e5dec6');
+  grd.addColorStop(0.64, '#fae0b2');   // golden-hour horizon glow
+  grd.addColorStop(0.76, '#e4c28e');
+  grd.addColorStop(1.00, '#b59466');
   g.fillStyle = grd;
-  g.fillRect(0, 0, 16, 1024);
+  g.fillRect(0, 0, 64, 1024);
+
+  // soft blurred cloud wisps in upper sky (no hard horizontal bands)
+  for (let i = 0; i < 4; i++) {
+    const cy = 240 + i * 55;
+    const cg = g.createLinearGradient(0, cy - 28, 0, cy + 28);
+    cg.addColorStop(0.0, 'rgba(255, 250, 236, 0.0)');
+    cg.addColorStop(0.5, 'rgba(255, 250, 236, 0.12)');
+    cg.addColorStop(1.0, 'rgba(255, 250, 236, 0.0)');
+    g.fillStyle = cg;
+    g.fillRect(0, cy - 28, 64, 56);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -117,7 +142,6 @@ const skyMesh = new THREE.Mesh(
 );
 scene.add(skyMesh);
 
-// image-based lighting from the same gradient
 {
   const envScene = new THREE.Scene();
   envScene.add(new THREE.Mesh(
@@ -125,21 +149,21 @@ scene.add(skyMesh);
     new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide })
   ));
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(envScene, 0.03).texture;
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
   pmrem.dispose();
 }
 
-// warm sun halo behind the dog
+// warm golden sun halo behind the dog's head
 function haloTexture() {
   const s = 256;
   const c = document.createElement('canvas');
   c.width = c.height = s;
   const g = c.getContext('2d');
   const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  grd.addColorStop(0.0, 'rgba(255,236,190,0.95)');
-  grd.addColorStop(0.25, 'rgba(255,205,130,0.55)');
-  grd.addColorStop(0.55, 'rgba(255,180,95,0.18)');
-  grd.addColorStop(1.0, 'rgba(255,160,70,0)');
+  grd.addColorStop(0.0, 'rgba(255,244,208,1.0)');
+  grd.addColorStop(0.22, 'rgba(255,214,142,0.62)');
+  grd.addColorStop(0.52, 'rgba(255,186,102,0.20)');
+  grd.addColorStop(1.0, 'rgba(255,165,75,0)');
   g.fillStyle = grd;
   g.fillRect(0, 0, s, s);
   const t = new THREE.CanvasTexture(c);
@@ -149,43 +173,50 @@ function haloTexture() {
 
 const halo = new THREE.Sprite(new THREE.SpriteMaterial({
   map: haloTexture(), blending: THREE.AdditiveBlending, transparent: true,
-  depthWrite: false, toneMapped: false, opacity: 0.30,
+  depthWrite: false, toneMapped: false, opacity: 0.42,
 }));
-halo.position.set(-1.1, 2.7, -7);
-halo.scale.set(13, 13, 1);
+halo.position.set(-0.9, 2.55, -6.5);
+halo.scale.set(14, 14, 1);
 scene.add(halo);
 
 /* ================================================================== */
 /*  Lights                                                             */
 /* ================================================================== */
 
-const key = new THREE.DirectionalLight(0xfff2da, 2.05);
-key.position.set(2.6, 3.6, 3.2);
-key.target.position.set(0, 1.15, 0);
+// Soft warm front-side key light
+const key = new THREE.DirectionalLight(0xfff0d4, 1.85);
+key.position.set(2.4, 3.4, 3.2);
+key.target.position.set(0, 1.25, 0);
 key.castShadow = true;
 key.shadow.mapSize.set(2048, 2048);
-key.shadow.bias = -0.0009;
-key.shadow.normalBias = 0.022;
+key.shadow.bias = -0.0007;
+key.shadow.normalBias = 0.02;
 {
   const sc = key.shadow.camera;
-  sc.left = -3.6; sc.right = 3.6; sc.top = 3.8; sc.bottom = -2.0;
+  sc.left = -3.4; sc.right = 3.4; sc.top = 3.6; sc.bottom = -2.0;
   sc.near = 0.5; sc.far = 16;
   sc.updateProjectionMatrix();
 }
 scene.add(key, key.target);
 
-// golden backlight — the rim light from the reference photo
-const rim = new THREE.DirectionalLight(0xffc36a, 3.4);
-rim.position.set(-2.0, 2.6, -3.6);
-rim.target.position.set(0, 1.5, 0.1);
+// Strong golden backlight (the sunlit rim on the curls in words-avatar.webp)
+const rim = new THREE.DirectionalLight(0xffbe5e, 4.0);
+rim.position.set(-1.6, 2.8, -3.5);
+rim.target.position.set(0, 1.6, 0.1);
 scene.add(rim, rim.target);
 
-// cool sky bounce from the front-left
-const fill = new THREE.DirectionalLight(0xa9c8d8, 0.75);
-fill.position.set(-2.4, 1.2, 2.6);
+// Secondary warm rim from the right-back for the backlit ear edge
+const rimR = new THREE.DirectionalLight(0xffcb78, 2.2);
+rimR.position.set(2.2, 2.2, -3.0);
+rimR.target.position.set(0, 1.6, 0.1);
+scene.add(rimR, rimR.target);
+
+// Cool sky fill from front-left so shadows have subtle sky tint
+const fill = new THREE.DirectionalLight(0xa7c9dc, 0.85);
+fill.position.set(-2.4, 1.4, 2.8);
 scene.add(fill);
 
-const hemi = new THREE.HemisphereLight(0xbcd8e6, 0x6d5b45, 0.55);
+const hemi = new THREE.HemisphereLight(0xbcd8e6, 0x6b543b, 0.62);
 scene.add(hemi);
 
 /* ================================================================== */
@@ -194,30 +225,84 @@ scene.add(hemi);
 
 const floor = new THREE.Mesh(
   new THREE.PlaneGeometry(24, 24),
-  new THREE.ShadowMaterial({ opacity: 0.32 })
+  new THREE.ShadowMaterial({ opacity: 0.30 })
 );
 floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
 
 /* ================================================================== */
-/*  Fur engine                                                         */
+/*  Procedural textures (nose leather, eye iris, tongue gradient)     */
 /* ================================================================== */
 
-/** Uniform random unit vector (rejection sampling). */
+function makeNoseBumpTexture() {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d');
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2400; i++) {
+    const x = rand() * s;
+    const y = rand() * s;
+    const r = 1.1 + rand() * 2.2;
+    const v = 95 + Math.floor(rand() * 115);
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(2.5, 2.5);
+  return t;
+}
+
+function makeEyeTexture() {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d');
+  // dark sclera / outer rim
+  g.fillStyle = '#120d0a';
+  g.fillRect(0, 0, s, s);
+  // warm deep espresso iris
+  const grd = g.createRadialGradient(s / 2, s / 2, s * 0.14, s / 2, s / 2, s * 0.44);
+  grd.addColorStop(0.0, '#070504');
+  grd.addColorStop(0.45, '#1e120a');
+  grd.addColorStop(0.75, '#3b2414');
+  grd.addColorStop(0.95, '#1a1009');
+  grd.addColorStop(1.0, '#0c0806');
+  g.fillStyle = grd;
+  g.beginPath();
+  g.arc(s / 2, s / 2, s * 0.46, 0, Math.PI * 2);
+  g.fill();
+  // black pupil
+  g.fillStyle = '#040303';
+  g.beginPath();
+  g.arc(s / 2, s / 2, s * 0.22, 0, Math.PI * 2);
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/* ================================================================== */
+/*  Fur engine — wavy, curly, clumped locks with closed tapered tips  */
+/* ================================================================== */
+
 function randDir(v) {
   let x, y, z, d;
   do {
-    x = Math.random() * 2 - 1;
-    y = Math.random() * 2 - 1;
-    z = Math.random() * 2 - 1;
+    x = rand() * 2 - 1;
+    y = rand() * 2 - 1;
+    z = rand() * 2 - 1;
     d = x * x + y * y + z * z;
   } while (d > 1 || d < 1e-4);
   const inv = 1 / Math.sqrt(d);
   return v.set(x * inv, y * inv, z * inv);
 }
 
-/** A growable bag of tapered fur strands baked into one geometry. */
 class FurBuilder {
   constructor() {
     this.pos = [];
@@ -226,7 +311,7 @@ class FurBuilder {
   }
   get vertexCount() { return this.pos.length / 3; }
 
-  addStrand(pts, r0, r1, color, { radial = 4 } = {}) {
+  addStrand(pts, r0, r1, color, { radial = 4, rootAO = 0.54, tipBright = 1.04 } = {}) {
     const n = pts.length;
     if (n < 2) return;
 
@@ -247,10 +332,15 @@ class FurBuilder {
       side.crossVectors(tan, ref).normalize();
       other.crossVectors(tan, side).normalize();
 
-      const r = r0 + (r1 - r0) * Math.pow(t, 1.15);
-      // ambient-occlusion-ish darkening toward the root
-      const shade = 0.70 + 0.30 * Math.pow(t, 0.6);
-      const cr = color.r * shade, cg = color.g * shade, cb = color.b * shade;
+      // smooth fuller body with tapered tip
+      const taper = 1 - Math.pow(t, 1.35);
+      const r = r1 + (r0 - r1) * taper;
+
+      // deeper ambient occlusion near root, sunlit brightness toward tip
+      const shade = rootAO + (tipBright - rootAO) * Math.pow(t, 0.58);
+      const cr = Math.min(1, color.r * shade);
+      const cg = Math.min(1, color.g * shade);
+      const cb = Math.min(1, color.b * shade);
 
       const p = pts[i];
       for (let j = 0; j < radial; j++) {
@@ -276,6 +366,27 @@ class FurBuilder {
         this.idx.push(a, c, b, b, c, d);
       }
     }
+
+    // closed pointed tip cap so locks look soft instead of chopped tubes
+    const last = pts[n - 1];
+    const prev = pts[n - 2];
+    tan.subVectors(last, prev).normalize();
+    const tipIdx = this.vertexCount;
+    this.pos.push(
+      last.x + tan.x * r1 * 2.2,
+      last.y + tan.y * r1 * 2.2,
+      last.z + tan.z * r1 * 2.2
+    );
+    this.col.push(
+      Math.min(1, color.r * tipBright),
+      Math.min(1, color.g * tipBright),
+      Math.min(1, color.b * tipBright)
+    );
+    const lastRing = base + (n - 1) * radial;
+    for (let j = 0; j < radial; j++) {
+      const j2 = (j + 1) % radial;
+      this.idx.push(lastRing + j, tipIdx, lastRing + j2);
+    }
   }
 
   toGeometry() {
@@ -290,44 +401,54 @@ class FurBuilder {
 }
 
 const PAL = {
-  cream:   [0xf4edde, 0xebe3d0, 0xfbf6ec, 0xe4dbc6],
-  apricot: [0xd9a978, 0xcaa069, 0xe2bd8c, 0xc2935c],
-  apricotLight: [0xe0b385, 0xd8a875, 0xe8c096],
-  tan:     [0xc39a69, 0xb78a58, 0xd2ab7b],
-  dark:    [0x9d7048, 0x8a6039],
+  creamBright: [0xf7f1e3, 0xefe7d5, 0xfcf8ef, 0xe8dec9],
+  cream:       [0xebe1cc, 0xe3d6bc, 0xf2ead8, 0xdccdad],
+  golden:      [0xd5a874, 0xc99a62, 0xdfb683, 0xc29057],
+  apricot:     [0xc79258, 0xb98349, 0xd29f66, 0xb17c44],
+  honeyDark:   [0x9e6f3f, 0x8e6135, 0xab7b49],
+  mustache:    [0x997958, 0x8b6c4c, 0xa88764],
 };
 
-function pickColor(arr, jitter = 0.06) {
-  const c = new THREE.Color(arr[(Math.random() * arr.length) | 0]);
+function pickColor(arr, jitter = 0.05) {
+  const c = new THREE.Color(arr[(rand() * arr.length) | 0]);
   c.offsetHSL(
-    (Math.random() - 0.5) * jitter * 0.6,
-    (Math.random() - 0.5) * jitter * 2.0,
-    (Math.random() - 0.5) * jitter * 2.0
+    (rand() - 0.5) * jitter * 0.5,
+    (rand() - 0.5) * jitter * 1.6,
+    (rand() - 0.5) * jitter * 1.6
   );
   return c;
 }
 
 /**
- * Scatter fur strands over an ellipsoid surface.
+ * Scatter wavy, curly, clumped fur locks over an ellipsoid surface.
  *
- * Each strand is grown *along the surface*: it starts on the ellipsoid and
- * walks toward the bottom pole (so it lies down like real hair) while lifting
- * slightly off the coat. `hang` lets the tip sag below the surface.
+ * Compared to straight-segment scatter, this adds:
+ *  - sinusoidal S-wave + helical curl along each lock
+ *  - lock clumping (`clump` companion strands sharing the wave)
+ *  - optional custom flow direction (`flowFn`) for radial muzzle/bangs grooming
  */
-function scatterFur(builder, o) {
+function scatterLocks(builder, o) {
   const {
     center, radii, count,
-    r0 = 0.014, r1 = 0.0026,
-    segments = 5,
-    flow = 1.0,
-    lift = 0.09,
-    hang = 0.0,
-    wobble = 0.32,
-    curl = 0.30,
+    r0 = 0.013, r1 = 0.0022,
+    segments = 8,
+    flow = 0.95,
+    lift = 0.08,
+    hang = 0.04,
+    puff = 0.06,
+    waveAmp = 0.032,
+    waveFreq = 1.65,
+    curlAmp = 0.020,
+    wobble = 0.18,
     lenScale = 1.0,
-    puff = 0.0,
+    lenJitter = 0.25,
+    clump = 2,
+    clumpSpread = 0.014,
+    rootAO = 0.54,
+    tipBright = 1.04,
     colorFn = null,
     dirFilter = null,
+    flowFn = null,
     avoid = null,
     blockDir = null,
     blockJitter = 0.0,
@@ -336,10 +457,13 @@ function scatterFur(builder, o) {
 
   const d0 = new THREE.Vector3();
   const tilt = new THREE.Vector3();
-  const curlV = new THREE.Vector3();
   const d = new THREE.Vector3();
   const start = new THREE.Vector3();
-  const pts = [];
+  const flowVec = new THREE.Vector3();
+  const wAxisA = new THREE.Vector3();
+  const wAxisB = new THREE.Vector3();
+  const refUp = new THREE.Vector3(0, 1, 0);
+  const refAlt = new THREE.Vector3(1, 0, 0);
 
   let placed = 0;
   let guard = 0;
@@ -363,49 +487,86 @@ function scatterFur(builder, o) {
       if (blocked) continue;
     }
 
-    // per-strand shagginess: a constant tilt plus a curl that grows along it
-    randDir(tilt).multiplyScalar(wobble * (Math.random() * 2 - 1));
-    randDir(curlV).multiplyScalar(curl * (0.6 + Math.random() * 0.8));
-    const bj = (Math.random() * 2 - 1) * blockJitter;
+    const phase = rand() * Math.PI * 2;
+    const freq = waveFreq * randRange(0.82, 1.22);
+    const lScale = lenScale * randRange(1 - lenJitter, 1 + lenJitter);
+    const wAmp = waveAmp * randRange(0.75, 1.3);
+    const cAmp = curlAmp * randRange(0.7, 1.35);
+    const bj = (rand() - 0.5) * 2 * blockJitter;
+    randDir(tilt).multiplyScalar(wobble * randRange(0.3, 1.0));
 
-    pts.length = 0;
-    for (let i = 0; i < segments; i++) {
-      const t = i / (segments - 1);
-      d.copy(d0).addScaledVector(tilt, t).addScaledVector(curlV, t * t);
-      d.y -= flow * t * lenScale;
-      d.normalize();
+    // orthonormal basis for waves perpendicular to starting normal
+    const ref = Math.abs(d0.y) > 0.85 ? refAlt : refUp;
+    wAxisA.crossVectors(d0, ref).normalize();
+    wAxisB.crossVectors(d0, wAxisA).normalize();
 
-      // never let a strand wander into a forbidden zone (e.g. the face)
-      if (blockDir && i > 0) {
-        d.y += bj;                    // ragged edge instead of a hard seam
-        const blocked = blockDir(d);
-        d.y -= bj;
-        if (blocked) break;
-      }
+    const baseCol = colorFn ? colorFn(d0) : new THREE.Color(0xcccccc);
 
-      const grow = 0.985 + lift * t * lenScale + puff * Math.sin(Math.PI * t);
-      pts.push(new THREE.Vector3(
-        center.x + d.x * radii.x * grow,
-        center.y + d.y * radii.y * grow - hang * t * t * lenScale,
-        center.z + d.z * radii.z * grow
-      ));
-    }
-    if (pts.length < 2) continue;
+    // Emit 1..clump companion strands forming a cohesive wavy lock
+    for (let cIdx = 0; cIdx < clump; cIdx++) {
+      const pts = [];
+      const isMain = cIdx === 0;
+      const offA = isMain ? 0 : (rand() - 0.5) * 2 * clumpSpread;
+      const offB = isMain ? 0 : (rand() - 0.5) * 2 * clumpSpread;
+      const cPhase = phase + (isMain ? 0 : randRange(-0.45, 0.45));
+      const cLen = lScale * (isMain ? 1.0 : randRange(0.82, 1.05));
 
-    if (avoid) {
-      let cut = pts.length;
-      outer:
-      for (let i = 1; i < cut; i++) {
-        for (const a of avoid) {
-          if (pts[i].distanceTo(a.p) < a.r) { cut = i; break outer; }
+      for (let i = 0; i < segments; i++) {
+        const t = i / (segments - 1);
+        d.copy(d0).addScaledVector(tilt, t);
+
+        if (flowFn) {
+          flowFn(d0, t, flowVec);
+          d.addScaledVector(flowVec, t * cLen);
+        } else {
+          d.y -= flow * t * cLen;
         }
-      }
-      if (cut < 2) continue;
-      if (cut < pts.length) pts.length = cut;
-    }
+        d.normalize();
 
-    const col = colorFn ? colorFn(d0) : new THREE.Color(0xcccccc);
-    builder.addStrand(pts, r0, r1, col, { radial });
+        if (blockDir && i > 0) {
+          d.y += bj;
+          const blocked = blockDir(d);
+          d.y -= bj;
+          if (blocked) break;
+        }
+
+        const grow = 0.985 + lift * t * cLen + puff * Math.sin(Math.PI * t);
+        const px = center.x + d.x * radii.x * grow;
+        const py = center.y + d.y * radii.y * grow - hang * t * t * cLen;
+        const pz = center.z + d.z * radii.z * grow;
+
+        // smooth S-wave + corkscrew curl that grows away from the root
+        const env = Math.pow(t, 1.15);
+        const ang = t * freq * Math.PI * 2 + cPhase;
+        const wave1 = Math.sin(ang) * wAmp * env + offA * (0.45 + 0.55 * t);
+        const wave2 = Math.cos(ang * 1.15 + 0.6) * cAmp * env + offB * (0.45 + 0.55 * t);
+
+        pts.push(new THREE.Vector3(
+          px + wAxisA.x * wave1 + wAxisB.x * wave2,
+          py + wAxisA.y * wave1 + wAxisB.y * wave2,
+          pz + wAxisA.z * wave1 + wAxisB.z * wave2
+        ));
+      }
+
+      if (pts.length < 2) continue;
+
+      if (avoid) {
+        let cut = pts.length;
+        outer:
+        for (let i = 1; i < cut; i++) {
+          for (const a of avoid) {
+            if (pts[i].distanceTo(a.p) < a.r) { cut = i; break outer; }
+          }
+        }
+        if (cut < 2) continue;
+        if (cut < pts.length) pts.length = cut;
+      }
+
+      const col = isMain ? baseCol : baseCol.clone().offsetHSL(0, 0, randRange(-0.04, 0.04));
+      const sr0 = isMain ? r0 : r0 * randRange(0.72, 0.92);
+      const sr1 = isMain ? r1 : r1 * 0.85;
+      builder.addStrand(pts, sr0, sr1, col, { radial, rootAO, tipBright });
+    }
     placed++;
   }
 }
@@ -416,49 +577,113 @@ function scatterFur(builder, o) {
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
-const HEAD    = V(0, 1.80, 0.08);
-const HEAD_R  = V(0.48, 0.45, 0.47);
-const MUZ     = V(0, 1.65, 0.44);
-const MUZ_R   = V(0.23, 0.195, 0.27);
-const NOSE    = V(0, 1.735, 0.665);
-const EYE_L   = V(0.175, 1.885, 0.495);
-const EYE_R   = V(-0.175, 1.885, 0.495);
+const HEAD    = V(0, 1.82, 0.08);
+const HEAD_R  = V(0.46, 0.43, 0.45);
+const MUZ     = V(0, 1.66, 0.45);
+const MUZ_R   = V(0.22, 0.175, 0.27);
+const NOSE    = V(0, 1.725, 0.685);
+const EYE_L   = V(0.162, 1.865, 0.475);
+const EYE_R   = V(-0.162, 1.865, 0.475);
 
 const P_HEAD   = V(0, 1.50, 0.02);
-const P_EAR_L  = V(0.42, 1.90, 0.02);
-const P_EAR_R  = V(-0.42, 1.90, 0.02);
-const P_TONGUE = V(0, 1.55, 0.56);
-const P_TAIL   = V(0, 0.95, -0.50);
+const P_EAR_L  = V(0.41, 1.90, 0.02);
+const P_EAR_R  = V(-0.41, 1.90, 0.02);
+const P_TONGUE = V(0, 1.54, 0.54);
+const P_TAIL   = V(0, 0.86, -0.46);
 const P_ZERO   = V(0, 0, 0);
 
 /* ================================================================== */
-/*  Materials                                                          */
+/*  Materials (with backlit golden-hour rim glow on fur!)             */
 /* ================================================================== */
 
+function makeFurMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.90,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.42,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `
+      // Golden-hour backlit rim sheen on fur edges
+      vec3 Vdir = normalize(vViewPosition);
+      vec3 Ndir = normalize(normal);
+      float fres = pow(1.0 - abs(dot(Ndir, Vdir)), 2.4);
+      // Warm backlit scatter glow
+      vec3 rimGlow = vec3(1.0, 0.82, 0.46) * fres * 0.36 * diffuseColor.rgb;
+      gl_FragColor.rgb += rimGlow;
+      #include <dithering_fragment>
+      `
+    );
+  };
+  return mat;
+}
+
+const noseBumpTex = makeNoseBumpTexture();
+const eyeTex = makeEyeTexture();
+
 const M = {
-  fur: new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.94, metalness: 0.0,
-    side: THREE.DoubleSide, envMapIntensity: 0.45,
+  fur: makeFurMaterial(),
+  // Underlying coat meshes are darker warm root-shadow tones so gaps look like deep fur shadow
+  coatRoot:  new THREE.MeshStandardMaterial({ color: 0x7b5b3b, roughness: 0.98, envMapIntensity: 0.25 }),
+  coatCream: new THREE.MeshStandardMaterial({ color: 0xb7a78e, roughness: 0.98, envMapIntensity: 0.25 }),
+  coatDark:  new THREE.MeshStandardMaterial({ color: 0x4b3622, roughness: 0.98, envMapIntensity: 0.20 }),
+  nose: new THREE.MeshPhysicalMaterial({
+    color: 0x161210,
+    roughness: 0.34,
+    metalness: 0.0,
+    bumpMap: noseBumpTex,
+    bumpScale: 0.004,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.30,
+    envMapIntensity: 0.9,
   }),
-  coatTan:  new THREE.MeshStandardMaterial({ color: 0xc79a6c, roughness: 0.95, envMapIntensity: 0.4 }),
-  coatCream:new THREE.MeshStandardMaterial({ color: 0xe8dfca, roughness: 0.95, envMapIntensity: 0.4 }),
-  coatMuz:  new THREE.MeshStandardMaterial({ color: 0xd0a87c, roughness: 0.95, envMapIntensity: 0.4 }),
-  nose:     new THREE.MeshPhysicalMaterial({
-    color: 0x120e0c, roughness: 0.30, metalness: 0.0,
-    clearcoat: 0.8, clearcoatRoughness: 0.25, envMapIntensity: 1.1,
+  nostril: new THREE.MeshStandardMaterial({
+    color: 0x050404,
+    roughness: 0.95,
+    metalness: 0.0,
   }),
   eye: new THREE.MeshPhysicalMaterial({
-    color: 0x140f0a, roughness: 0.05, metalness: 0.0,
-    clearcoat: 1.0, clearcoatRoughness: 0.02, envMapIntensity: 1.4,
+    map: eyeTex,
+    roughness: 0.04,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 1.35,
   }),
-  mouth: new THREE.MeshStandardMaterial({ color: 0x4a2026, roughness: 0.9, envMapIntensity: 0.3 }),
+  eyelid: new THREE.MeshStandardMaterial({
+    color: 0x16100c,
+    roughness: 0.72,
+    envMapIntensity: 0.3,
+  }),
+  lip: new THREE.MeshStandardMaterial({
+    color: 0x171211,
+    roughness: 0.55,
+    envMapIntensity: 0.4,
+  }),
+  mouth: new THREE.MeshStandardMaterial({
+    color: 0x1e0c10,
+    roughness: 0.95,
+    envMapIntensity: 0.15,
+  }),
+  tooth: new THREE.MeshStandardMaterial({
+    color: 0xefe9db,
+    roughness: 0.22,
+    envMapIntensity: 0.7,
+  }),
   tongue: new THREE.MeshPhysicalMaterial({
-    color: 0xd4647c, roughness: 0.32, metalness: 0.0,
-    clearcoat: 0.9, clearcoatRoughness: 0.28, envMapIntensity: 0.7,
+    color: 0xc96b7e,
+    roughness: 0.34,
+    metalness: 0.0,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.30,
+    envMapIntensity: 0.55,
   }),
 };
 
-// ?bare hides the coat so you can inspect the underlying anatomy
 if (PARAMS.has('bare')) M.fur.visible = false;
 
 /* ================================================================== */
@@ -478,7 +703,7 @@ function ellipsoid(center, radii, mat, segW = 32, segH = 24) {
 function capsuleBetween(a, b, radius, mat) {
   const dir = new THREE.Vector3().subVectors(b, a);
   const dist = dir.length();
-  const g = new THREE.CapsuleGeometry(radius, Math.max(0.01, dist - radius * 2), 5, 14);
+  const g = new THREE.CapsuleGeometry(radius, Math.max(0.01, dist - radius * 2), 6, 16);
   const q = new THREE.Quaternion().setFromUnitVectors(
     new THREE.Vector3(0, 1, 0), dir.clone().normalize()
   );
@@ -491,8 +716,11 @@ function capsuleBetween(a, b, radius, mat) {
   return m;
 }
 
-/** Elliptical sweep along a polyline — used for the tongue and tail. */
-function sweep(pts, widthFn, thickFn, { radial = 14, groove = 0 } = {}) {
+/**
+ * Elliptical sweep along a polyline with optional rounded end cap and top groove.
+ * Used for the tongue and tail.
+ */
+function sweep(pts, widthFn, thickFn, { radial = 16, groove = 0, capEnd = false } = {}) {
   const pos = [], idx = [];
   const X = new THREE.Vector3(1, 0, 0);
   const tan = new THREE.Vector3();
@@ -516,10 +744,11 @@ function sweep(pts, widthFn, thickFn, { radial = 14, groove = 0 } = {}) {
 
     for (let j = 0; j < radial; j++) {
       const ang = (j / radial) * Math.PI * 2;
+      // central longitudinal groove along the top surface of the tongue
       const g = groove
-        ? 1 - groove * Math.exp(-Math.pow(ang - Math.PI * 0.5, 2) / 0.38)
+        ? 1 - groove * Math.exp(-Math.pow(ang - Math.PI * 0.5, 2) / 0.25)
         : 1;
-      const cs = Math.cos(ang) * w * g;
+      const cs = Math.cos(ang) * w;
       const sn = Math.sin(ang) * h * g;
       pos.push(
         p.x + side.x * cs + thick.x * sn,
@@ -540,9 +769,65 @@ function sweep(pts, widthFn, thickFn, { radial = 14, groove = 0 } = {}) {
     }
   }
 
+  if (capEnd) {
+    const last = pts[pts.length - 1];
+    const centerIdx = pos.length / 3;
+    pos.push(last.x, last.y, last.z);
+    const lastRing = (pts.length - 1) * radial;
+    for (let j = 0; j < radial; j++) {
+      const j2 = (j + 1) % radial;
+      idx.push(lastRing + j, centerIdx, lastRing + j2);
+    }
+  }
+
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Sculpted dog nose geometry (wider top, slight heart taper, philtrum crease, recessed nostrils). */
+function buildNoseGeometry(center) {
+  const g = new THREE.SphereGeometry(1, 36, 26);
+  const pos = g.attributes.position;
+  const v = new THREE.Vector3();
+
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    // base dog-nose proportions: wider horizontally, slightly flattened top/front
+    let x = v.x * 0.112;
+    let y = v.y * 0.080;
+    let z = v.z * 0.072;
+
+    // taper narrower toward the bottom (classic trapezoid/heart nose silhouette)
+    if (v.y < 0) {
+      x *= 1.0 + v.y * 0.28;
+    }
+    // slightly flatter top bridge
+    if (v.y > 0.3) {
+      y -= (v.y - 0.3) * 0.012;
+    }
+    // subtle vertical philtrum crease down the front-center
+    if (v.z > 0.2) {
+      const crease = Math.exp(-Math.pow(v.x / 0.14, 2)) * Math.max(0, 0.35 - v.y) * v.z;
+      z -= crease * 0.016;
+    }
+    // carved recessed nostrils on front-lower sides
+    if (v.z > 0.35) {
+      for (const s of [-1, 1]) {
+        const dx = (v.x - s * 0.42) / 0.22;
+        const dy = (v.y + 0.18) / 0.22;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 1.0) {
+          const indent = Math.pow(1.0 - d2, 1.6);
+          z -= indent * 0.022;
+        }
+      }
+    }
+
+    pos.setXYZ(i, x + center.x, y + center.y, z + center.z);
+  }
   g.computeVertexNormals();
   return g;
 }
@@ -555,7 +840,6 @@ function groupAt(parent, absPivot, parentAbsPivot) {
   return g;
 }
 
-/** Add an absolute-space mesh to a pivot group, compensating the transform. */
 function addTo(group, obj, absPivot) {
   obj.position.set(0, 0, 0).sub(absPivot);
   group.add(obj);
@@ -577,51 +861,59 @@ const tongueG = groupAt(headG, P_TONGUE, P_HEAD);
 const tailG   = groupAt(dog, P_TAIL, P_ZERO);
 dog.add(bodyG);
 
-/* ---------- body ---------- */
+/* ---------- body (connected sitting anatomy) ---------- */
 
-const TORSO  = V(0, 0.82, -0.14), TORSO_R  = V(0.40, 0.50, 0.42);
-const CHEST  = V(0, 1.10, 0.02),  CHEST_R  = V(0.33, 0.36, 0.32);
-const NECK   = V(0, 1.36, 0.02),  NECK_R   = V(0.25, 0.28, 0.25);
-const HAUNCH_L = V(0.34, 0.44, -0.14);
-const HAUNCH_R = V(-0.34, 0.44, -0.14);
-const HAUNCH_RAD = V(0.27, 0.28, 0.33);
+const TORSO    = V(0, 0.80, -0.14), TORSO_R  = V(0.39, 0.49, 0.42);
+const CHEST    = V(0, 1.12, 0.04),  CHEST_R  = V(0.34, 0.36, 0.32);
+const NECK     = V(0, 1.40, 0.03),  NECK_R   = V(0.27, 0.28, 0.27);
+const HAUNCH_L = V(0.32, 0.44, -0.14);
+const HAUNCH_R = V(-0.32, 0.44, -0.14);
+const HAUNCH_RAD = V(0.27, 0.29, 0.34);
 
-bodyG.add(ellipsoid(TORSO, TORSO_R, M.coatTan));
+bodyG.add(ellipsoid(TORSO, TORSO_R, M.coatRoot));
 bodyG.add(ellipsoid(CHEST, CHEST_R, M.coatCream));
-bodyG.add(ellipsoid(NECK, NECK_R, M.coatTan));
-bodyG.add(ellipsoid(HAUNCH_L, HAUNCH_RAD, M.coatTan));
-bodyG.add(ellipsoid(HAUNCH_R, HAUNCH_RAD, M.coatTan));
+bodyG.add(ellipsoid(NECK, NECK_R, M.coatRoot));
+bodyG.add(ellipsoid(HAUNCH_L, HAUNCH_RAD, M.coatRoot));
+bodyG.add(ellipsoid(HAUNCH_R, HAUNCH_RAD, M.coatRoot));
 
-// front legs
-const SH_L = V(0.20, 1.00, 0.16), FOOT_L = V(0.22, 0.10, 0.26);
-const SH_R = V(-0.20, 1.00, 0.16), FOOT_R = V(-0.22, 0.10, 0.26);
-bodyG.add(capsuleBetween(SH_L, FOOT_L, 0.082, M.coatTan));
-bodyG.add(capsuleBetween(SH_R, FOOT_R, 0.082, M.coatTan));
+// front legs (shoulder to ankle)
+const SH_L   = V(0.21, 0.98, 0.14), FOOT_L = V(0.21, 0.09, 0.25);
+const SH_R   = V(-0.21, 0.98, 0.14), FOOT_R = V(-0.21, 0.09, 0.25);
+bodyG.add(capsuleBetween(SH_L, FOOT_L, 0.085, M.coatRoot));
+bodyG.add(capsuleBetween(SH_R, FOOT_R, 0.085, M.coatRoot));
+
+// hind lower legs connecting haunches cleanly to back paws (fixes floating paws!)
+const HOCK_L = V(0.35, 0.24, -0.08), BPAW_L = V(0.36, 0.075, 0.16);
+const HOCK_R = V(-0.35, 0.24, -0.08), BPAW_R = V(-0.36, 0.075, 0.16);
+bodyG.add(capsuleBetween(HOCK_L, BPAW_L, 0.082, M.coatRoot));
+bodyG.add(capsuleBetween(HOCK_R, BPAW_R, 0.082, M.coatRoot));
 
 // paws
-bodyG.add(ellipsoid(V(0.22, 0.075, 0.30), V(0.085, 0.055, 0.115), M.coatTan));
-bodyG.add(ellipsoid(V(-0.22, 0.075, 0.30), V(0.085, 0.055, 0.115), M.coatTan));
-bodyG.add(ellipsoid(V(0.40, 0.065, 0.16), V(0.095, 0.055, 0.125), M.coatTan));
-bodyG.add(ellipsoid(V(-0.40, 0.065, 0.16), V(0.095, 0.055, 0.125), M.coatTan));
+const FPAW_L = V(0.21, 0.075, 0.29);
+const FPAW_R = V(-0.21, 0.075, 0.29);
+bodyG.add(ellipsoid(FPAW_L, V(0.092, 0.058, 0.118), M.coatRoot));
+bodyG.add(ellipsoid(FPAW_R, V(0.092, 0.058, 0.118), M.coatRoot));
+bodyG.add(ellipsoid(V(0.36, 0.070, 0.19), V(0.096, 0.056, 0.125), M.coatRoot));
+bodyG.add(ellipsoid(V(-0.36, 0.070, 0.19), V(0.096, 0.056, 0.125), M.coatRoot));
 
 /* ---------- tail ---------- */
 
 const tailCurve = new THREE.CatmullRomCurve3([
-  V(0, 0.95, -0.50),
-  V(0.02, 1.04, -0.76),
-  V(0.02, 1.26, -0.92),
-  V(0.00, 1.52, -0.88),
-  V(-0.02, 1.68, -0.72),
+  V(0, 0.86, -0.46),
+  V(0.02, 0.94, -0.74),
+  V(0.02, 1.18, -0.92),
+  V(0.00, 1.46, -0.90),
+  V(-0.02, 1.64, -0.76),
 ]);
 {
-  const pts = tailCurve.getPoints(18);
+  const pts = tailCurve.getPoints(20);
   const g = sweep(
     pts,
-    t => 0.075 * (1 - 0.55 * t) + 0.004,
-    t => 0.075 * (1 - 0.55 * t) + 0.004,
-    { radial: 12 }
+    t => 0.068 * (1 - 0.52 * t) + 0.006,
+    t => 0.068 * (1 - 0.52 * t) + 0.006,
+    { radial: 12, capEnd: true }
   );
-  const m = new THREE.Mesh(g, M.coatTan);
+  const m = new THREE.Mesh(g, M.coatRoot);
   m.castShadow = true;
   m.receiveShadow = true;
   addTo(tailG, m, P_TAIL);
@@ -629,52 +921,135 @@ const tailCurve = new THREE.CatmullRomCurve3([
 
 /* ---------- head ---------- */
 
-addTo(headG, ellipsoid(HEAD, HEAD_R, M.coatTan), P_HEAD);
-addTo(headG, ellipsoid(MUZ, MUZ_R, M.coatMuz), P_HEAD);
+addTo(headG, ellipsoid(HEAD, HEAD_R, M.coatRoot), P_HEAD);
+addTo(headG, ellipsoid(MUZ, MUZ_R, M.coatRoot), P_HEAD);
 
-// nose
-addTo(headG, ellipsoid(NOSE, V(0.098, 0.086, 0.080), M.nose, 24, 18), P_HEAD);
-addTo(headG, ellipsoid(V(0.042, 1.708, 0.722), V(0.025, 0.021, 0.020), M.nose, 14, 12), P_HEAD);
-addTo(headG, ellipsoid(V(-0.042, 1.708, 0.722), V(0.025, 0.021, 0.020), M.nose, 14, 12), P_HEAD);
+// sculpted dog nose + dark recessed nostril liners
+{
+  const noseMesh = new THREE.Mesh(buildNoseGeometry(NOSE), M.nose);
+  noseMesh.castShadow = true;
+  noseMesh.receiveShadow = true;
+  addTo(headG, noseMesh, P_HEAD);
 
-// eyes
-addTo(headG, ellipsoid(EYE_L, V(0.058, 0.058, 0.058), M.eye, 24, 18), P_HEAD);
-addTo(headG, ellipsoid(EYE_R, V(0.058, 0.058, 0.058), M.eye, 24, 18), P_HEAD);
+  // dark inner nostril recesses (tucked inside the carved indents, not protruding!)
+  for (const s of [-1, 1]) {
+    const n = ellipsoid(
+      V(NOSE.x + s * 0.044, NOSE.y - 0.015, NOSE.z + 0.046),
+      V(0.017, 0.013, 0.010),
+      M.nostril, 14, 12
+    );
+    addTo(headG, n, P_HEAD);
+  }
+}
 
-// open mouth cavity + lower jaw
-addTo(headG, ellipsoid(V(0, 1.550, 0.610), V(0.125, 0.080, 0.095), M.mouth), P_HEAD);
-addTo(headG, ellipsoid(V(0, 1.440, 0.520), V(0.115, 0.075, 0.175), M.coatMuz), P_HEAD);
+// recessed eyes with dark eyelid rims
+for (const [eyePos, sign] of [[EYE_L, 1], [EYE_R, -1]]) {
+  // dark shadow socket behind eye
+  addTo(headG, ellipsoid(
+    V(eyePos.x, eyePos.y, eyePos.z - 0.022),
+    V(0.068, 0.062, 0.048),
+    M.coatDark, 18, 14
+  ), P_HEAD);
 
-// ears
+  // dark eyelid rim
+  const lid = new THREE.Mesh(new THREE.TorusGeometry(0.049, 0.010, 12, 24), M.eyelid);
+  lid.position.set(eyePos.x, eyePos.y, eyePos.z + 0.008).sub(P_HEAD);
+  lid.rotation.y = sign * 0.24;
+  lid.rotation.x = -0.06;
+  headG.add(lid);
+
+  // eyeball oriented toward front
+  const eyeGeo = new THREE.SphereGeometry(0.049, 24, 20);
+  eyeGeo.rotateY(-Math.PI * 0.5); // align UV center with +Z
+  const eyeMesh = new THREE.Mesh(eyeGeo, M.eye);
+  eyeMesh.position.copy(eyePos).sub(P_HEAD);
+  eyeMesh.rotation.y = sign * 0.14;
+  eyeMesh.castShadow = true;
+  headG.add(eyeMesh);
+}
+
+// happy open mouth cavity + curved black lip/flew rim + subtle teeth + recessed lower jaw
+{
+  // dark oral cavity recessed cleanly under the upper muzzle
+  addTo(headG, ellipsoid(V(0, 1.525, 0.515), V(0.135, 0.105, 0.120), M.mouth), P_HEAD);
+
+  // curved black upper-to-lower lip rim (happy dog smile U-curve)
+  const lipCurve = new THREE.CatmullRomCurve3([
+    V(-0.145, 1.565, 0.535),
+    V(-0.115, 1.465, 0.555),
+    V(0.000, 1.415, 0.578),
+    V(0.115, 1.465, 0.555),
+    V(0.145, 1.565, 0.535),
+  ]);
+  const lipGeo = new THREE.TubeGeometry(lipCurve, 28, 0.020, 10, false);
+  const lipMesh = new THREE.Mesh(lipGeo, M.lip);
+  lipMesh.castShadow = true;
+  addTo(headG, lipMesh, P_HEAD);
+
+  // upper lip dark rim under mustache
+  const upperLipCurve = new THREE.CatmullRomCurve3([
+    V(-0.140, 1.565, 0.540),
+    V(-0.075, 1.588, 0.618),
+    V(0.000, 1.602, 0.642),
+    V(0.075, 1.588, 0.618),
+    V(0.140, 1.565, 0.540),
+  ]);
+  const uLipMesh = new THREE.Mesh(new THREE.TubeGeometry(upperLipCurve, 24, 0.015, 8, false), M.lip);
+  addTo(headG, uLipMesh, P_HEAD);
+
+  // subtle canine/incisor teeth tucked inside the dark mouth corners (like the glint in the photo)
+  for (const s of [-1, 1]) {
+    const canine = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.028, 10), M.tooth);
+    canine.position.set(s * 0.082, 1.545, 0.572).sub(P_HEAD);
+    canine.rotation.x = Math.PI;
+    canine.rotation.z = s * -0.15;
+    headG.add(canine);
+  }
+
+  // lower jaw tucked neatly *below* the tongue & lip (no bare shelf!)
+  const JAW_C = V(0, 1.395, 0.455);
+  const JAW_R = V(0.105, 0.052, 0.115);
+  addTo(headG, ellipsoid(JAW_C, JAW_R, M.coatRoot), P_HEAD);
+}
+
+// floppy ears flaring slightly outward like words-avatar.webp
 for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
-  const c = V(sign * 0.47, 1.62, 0.02);
-  const r = V(0.13, 0.30, 0.21);
+  const c = V(sign * 0.46, 1.64, 0.01);
+  const r = V(0.105, 0.25, 0.175);
   const g = new THREE.SphereGeometry(1, 26, 20);
   g.scale(r.x, r.y, r.z);
-  g.rotateZ(sign * -0.16);        // rotate about its own centre first
   g.translate(c.x, c.y, c.z);
-  const earBase = new THREE.Mesh(g, M.coatTan);
+  const earBase = new THREE.Mesh(g, M.coatRoot);
   earBase.castShadow = true;
   earBase.receiveShadow = true;
   addTo(grp, earBase, pivot);
 }
 
-/* ---------- tongue ---------- */
+/* ---------- tongue (clean rounded tip resting above lower jaw!) ---------- */
 
 const tonguePts = new THREE.CatmullRomCurve3([
-  V(0, 1.535, 0.52),
-  V(0, 1.500, 0.628),
-  V(0, 1.440, 0.688),
-  V(0, 1.362, 0.708),
-  V(0, 1.292, 0.686),
-]).getPoints(22);
+  V(0, 1.540, 0.490),
+  V(0, 1.525, 0.560),
+  V(0, 1.488, 0.618),
+  V(0, 1.442, 0.642),
+  V(0, 1.404, 0.638),
+]).getPoints(26);
 
 {
   const g = sweep(
     tonguePts,
-    t => 0.034 + 0.048 * Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5) * (1 - 0.15 * t) + 0.003,
-    t => 0.020 + 0.018 * Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5) * (1 - 0.2 * t) + 0.002,
-    { radial: 16, groove: 0.12 }
+    t => {
+      // broad soft paddle that rounds smoothly to 0 at the tip
+      const base = 0.048 + 0.028 * Math.sin(Math.min(1, t * 1.35) * Math.PI * 0.5);
+      const tipRound = t > 0.72 ? Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.72) / 0.28, 2))) : 1.0;
+      return Math.max(0.002, base * tipRound);
+    },
+    t => {
+      const base = 0.020 * (1 - 0.35 * t);
+      const tipRound = t > 0.72 ? Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.72) / 0.28, 2))) : 1.0;
+      return Math.max(0.002, base * tipRound);
+    },
+    { radial: 20, groove: 0.22, capEnd: true }
   );
   const m = new THREE.Mesh(g, M.tongue);
   m.castShadow = true;
@@ -683,104 +1058,205 @@ const tonguePts = new THREE.CatmullRomCurve3([
 }
 
 /* ================================================================== */
-/*  Fur passes                                                         */
+/*  Fur passes — layered wavy doodle coat matching words-avatar.webp  */
 /* ================================================================== */
 
+// Tight avoid zones right around cornea & nose so there are NO bald donuts!
 const EYE_AVOID = [
-  { p: EYE_L.clone(), r: 0.086 },
-  { p: EYE_R.clone(), r: 0.086 },
+  { p: EYE_L.clone(), r: 0.056 },
+  { p: EYE_R.clone(), r: 0.056 },
 ];
-const NOSE_AVOID = [{ p: NOSE.clone(), r: 0.105 }];
-const MUZZLE_AVOID = EYE_AVOID.concat(NOSE_AVOID);
-const FACE_AVOID = MUZZLE_AVOID;
+const NOSE_AVOID = [{ p: NOSE.clone(), r: 0.095 }];
+const MOUTH_AVOID = [
+  { p: V(0, 1.505, 0.585), r: 0.115 },
+  { p: V(0, 1.455, 0.620), r: 0.090 },
+];
+const FACE_AVOID = EYE_AVOID.concat(NOSE_AVOID, MOUTH_AVOID);
 
-// the front of the face stays clear of long fur (direction space)
-const FACE_ZONE = d => d.z > 0.52 && d.y < 0.40 && Math.abs(d.x) < 0.62;
+// Front face mask in unit-direction space
+const FACE_ZONE = d => d.z > 0.50 && d.y < 0.38 && Math.abs(d.x) < 0.60;
 
-/* ---- head mop: the big cream curly top ---- */
+/* ---- head mop, overhanging bangs, side curtains, muzzle & beard ---- */
 {
   const f = new FurBuilder();
 
-  // the crown: fluffy curls that stand up before falling
-  scatterFur(f, {
+  // 1. Crown curly mop (thick wavy bright-cream locks on top of the head)
+  scatterLocks(f, {
     center: HEAD, radii: HEAD_R,
-    count: 880,
-    r0: 0.0125, r1: 0.0022,
-    segments: 5,
-    flow: 0.80, lift: 0.09, puff: 0.15, hang: 0.05, wobble: 0.42, curl: 0.55,
-    colorFn: () => pickColor(PAL.cream, 0.045),
-    dirFilter: d => d.y > 0.42 && !FACE_ZONE(d),
-    blockDir: FACE_ZONE,
-    blockJitter: 0.12,
+    count: 540,
+    clump: 2, clumpSpread: 0.014,
+    r0: 0.0125, r1: 0.0020,
+    segments: 11,
+    flow: 0.72, lift: 0.11, puff: 0.16, hang: 0.05,
+    waveAmp: 0.032, waveFreq: 1.15, curlAmp: 0.022, wobble: 0.20,
+    lenScale: 0.92, lenJitter: 0.22,
+    rootAO: 0.50, tipBright: 1.05,
+    colorFn: () => pickColor(PAL.creamBright, 0.04),
+    dirFilter: d => d.y > 0.40 && !FACE_ZONE(d),
+    blockDir: d => d.z > 0.60 && d.y < 0.22 && Math.abs(d.x) < 0.50,
+    blockJitter: 0.10,
   });
 
-  // the mop hanging round the sides
-  scatterFur(f, {
+  // 2. Loose sunlit halo curls sticking up playfully at the very top silhouette
+  scatterLocks(f, {
     center: HEAD, radii: HEAD_R,
-    count: 900,
-    r0: 0.0125, r1: 0.0022,
-    segments: 5,
-    flow: 1.15, lift: 0.10, puff: 0.10, hang: 0.05, wobble: 0.34, curl: 0.42,
-    colorFn: () => (Math.random() < 0.28
-      ? pickColor(PAL.apricot, 0.06)
-      : pickColor(PAL.cream, 0.05)),
-    dirFilter: d => d.y > 0.05 && d.y <= 0.42 && !FACE_ZONE(d),
-    blockDir: FACE_ZONE,
-    blockJitter: 0.14,
+    count: 90,
+    clump: 1,
+    r0: 0.0095, r1: 0.0018,
+    segments: 11,
+    flow: 0.18, lift: 0.22, puff: 0.15, hang: -0.02,
+    waveAmp: 0.038, waveFreq: 1.25, curlAmp: 0.028, wobble: 0.34,
+    lenScale: 0.80, lenJitter: 0.26,
+    rootAO: 0.62, tipBright: 1.08,
+    colorFn: () => (rand() < 0.65
+      ? pickColor(PAL.creamBright, 0.04)
+      : pickColor(PAL.golden, 0.05)),
+    dirFilter: d => d.y > 0.72,
+  });
+
+  // 3. Signature shaggy cream bangs draping forward over the brow, letting eyes peek clearly!
+  scatterLocks(f, {
+    center: HEAD, radii: HEAD_R,
+    count: 230,
+    clump: 2, clumpSpread: 0.012,
+    r0: 0.0112, r1: 0.0020,
+    segments: 10,
+    flow: 0.95, lift: 0.10, puff: 0.11, hang: 0.045,
+    waveAmp: 0.028, waveFreq: 1.05, curlAmp: 0.018, wobble: 0.15,
+    lenScale: 0.56, lenJitter: 0.22,
+    rootAO: 0.46, tipBright: 1.05,
+    colorFn: d => (Math.abs(d.x) < 0.22 && d.y < 0.38
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.creamBright, 0.04)),
+    dirFilter: d => d.z > 0.30 && d.y > 0.28 && d.y < 0.66 && Math.abs(d.x) < 0.68,
+    // part bangs slightly around the eyes & nose bridge so dark glossy eyes peek through
+    flowFn: (d0, t, out) => {
+      out.set(Math.sign(d0.x || 1) * 0.28 * (1 - 0.4 * t), -0.92, 0.32 * (1 - t));
+    },
+    blockDir: d => d.z > 0.58 && d.y < 0.15 && Math.abs(d.x) < 0.48,
+    blockJitter: 0.09,
+    avoid: [
+      { p: V(EYE_L.x, EYE_L.y - 0.008, EYE_L.z + 0.025), r: 0.068 },
+      { p: V(EYE_R.x, EYE_R.y - 0.008, EYE_R.z + 0.025), r: 0.068 },
+      { p: NOSE.clone(), r: 0.12 },
+    ],
+  });
+
+  // 4. Long flowing wavy side curtains (temples -> cheeks -> framing the face)
+  scatterLocks(f, {
+    center: HEAD, radii: HEAD_R,
+    count: 580,
+    clump: 2, clumpSpread: 0.015,
+    r0: 0.0122, r1: 0.0020,
+    segments: 11,
+    flow: 1.18, lift: 0.10, puff: 0.10, hang: 0.10,
+    waveAmp: 0.032, waveFreq: 1.10, curlAmp: 0.020, wobble: 0.16,
+    lenScale: 1.04, lenJitter: 0.22,
+    rootAO: 0.48, tipBright: 1.04,
+    colorFn: d => {
+      // creamier near the top/temples, warmer golden-apricot lower down
+      const creamChance = THREE.MathUtils.clamp((d.y + 0.15) * 1.35, 0.15, 0.92);
+      return rand() < creamChance
+        ? pickColor(PAL.cream, 0.05)
+        : pickColor(PAL.golden, 0.055);
+    },
+    dirFilter: d => d.y > -0.15 && d.y <= 0.42 && !FACE_ZONE(d),
+    blockDir: d => d.z > 0.60 && d.y < 0.24 && Math.abs(d.x) < 0.48,
+    blockJitter: 0.11,
     avoid: EYE_AVOID,
   });
 
-  // cheeks / jaw / back of head
-  scatterFur(f, {
+  // 5. Lower cheeks / jaw / back of head
+  scatterLocks(f, {
     center: HEAD, radii: HEAD_R,
-    count: 820,
-    r0: 0.0125, r1: 0.0022,
-    segments: 5,
-    flow: 1.0, lift: 0.085, puff: 0.06, hang: 0.03, wobble: 0.32, curl: 0.36,
-    colorFn: () => (Math.random() < 0.35
-      ? pickColor(PAL.cream, 0.055)
-      : pickColor(PAL.apricot, 0.065)),
-    dirFilter: d => d.y <= 0.05 && !FACE_ZONE(d),
+    count: 420,
+    clump: 2, clumpSpread: 0.015,
+    r0: 0.0120, r1: 0.0020,
+    segments: 9,
+    flow: 1.05, lift: 0.085, puff: 0.06, hang: 0.08,
+    waveAmp: 0.028, waveFreq: 1.05, curlAmp: 0.016, wobble: 0.18,
+    lenScale: 0.98, lenJitter: 0.20,
+    rootAO: 0.48, tipBright: 1.03,
+    colorFn: () => (rand() < 0.28
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.apricot, 0.06)),
+    dirFilter: d => d.y <= -0.15 && !FACE_ZONE(d),
     blockDir: FACE_ZONE,
-    blockJitter: 0.14,
-    avoid: EYE_AVOID,
-  });
-
-  // bangs: a fringe that parts around the eyes and nose bridge
-  scatterFur(f, {
-    center: HEAD, radii: HEAD_R,
-    count: 300,
-    r0: 0.0120, r1: 0.0022,
-    segments: 5,
-    flow: 1.35, lift: 0.09, puff: 0.07, hang: 0.05, wobble: 0.30, curl: 0.36, lenScale: 0.78,
-    colorFn: () => pickColor(PAL.cream, 0.05),
-    dirFilter: d => FACE_ZONE(d) && d.y > 0.22,
-    blockDir: d => d.z > 0.30 && d.y < 0.30,
+    blockJitter: 0.10,
     avoid: FACE_AVOID,
   });
 
-  // short face fur so the brow isn't bald
-  scatterFur(f, {
+  // 6. Soft short-to-medium facial fur around brow, eye sockets & bridge (eliminates bald spots!)
+  scatterLocks(f, {
     center: HEAD, radii: HEAD_R,
-    count: 4000,
-    r0: 0.0090, r1: 0.0018,
-    segments: 3,
-    flow: 0.95, lift: 0.03, wobble: 0.38, curl: 0.34, lenScale: 0.26,
-    colorFn: () => pickColor(PAL.apricotLight, 0.04),
-    dirFilter: d => d.z > 0.28,
+    count: 1150,
+    clump: 2, clumpSpread: 0.009,
+    r0: 0.0085, r1: 0.0016,
+    segments: 6,
+    flow: 0.85, lift: 0.038, puff: 0.025, hang: 0.01,
+    waveAmp: 0.011, waveFreq: 0.9, curlAmp: 0.007, wobble: 0.20,
+    lenScale: 0.34, lenJitter: 0.25,
+    rootAO: 0.45, tipBright: 1.02,
+    colorFn: d => {
+      // slightly darker warm honey right around the eye sockets for soulful depth
+      const nearEye = Math.abs(Math.abs(d.x) - 0.34) < 0.16 && d.y > 0.02 && d.y < 0.28;
+      if (nearEye) return pickColor(PAL.honeyDark, 0.05);
+      return rand() < 0.65 ? pickColor(PAL.golden, 0.045) : pickColor(PAL.apricot, 0.045);
+    },
+    dirFilter: d => d.z > 0.32 && d.y < 0.42,
+    flowFn: (d0, t, out) => {
+      // fan softly outward from the nose bridge & downward
+      out.set(d0.x * 0.55, -0.78, 0.10);
+    },
     avoid: FACE_AVOID,
   });
 
-  // muzzle fur + beard
-  scatterFur(f, {
+  // 7. Muzzle, whisker pads & shaggy mustache radiating cleanly around the nose!
+  scatterLocks(f, {
     center: MUZ, radii: MUZ_R,
-    count: 1400,
-    r0: 0.0085, r1: 0.0018,
-    segments: 3,
-    flow: 1.0, lift: 0.035, wobble: 0.34, curl: 0.32, lenScale: 0.28,
-    colorFn: d => (d.y < -0.15 ? pickColor(PAL.cream, 0.05) : pickColor(PAL.apricotLight, 0.04)),
-    dirFilter: d => d.z > -0.25,
-    avoid: MUZZLE_AVOID,
+    count: 1150,
+    clump: 2, clumpSpread: 0.009,
+    r0: 0.0086, r1: 0.0016,
+    segments: 7,
+    flow: 0.90, lift: 0.055, puff: 0.042, hang: 0.035,
+    waveAmp: 0.016, waveFreq: 1.0, curlAmp: 0.010, wobble: 0.18,
+    lenScale: 0.54, lenJitter: 0.25,
+    rootAO: 0.46, tipBright: 1.02,
+    colorFn: d => {
+      // softly darker warm taupe right under the nose
+      if (d.z > 0.60 && d.y < 0.05 && d.y > -0.35 && Math.abs(d.x) < 0.38) {
+        return pickColor(PAL.mustache, 0.05);
+      }
+      if (Math.abs(d.x) > 0.42) return pickColor(PAL.golden, 0.05);
+      return pickColor(PAL.apricot, 0.045);
+    },
+    dirFilter: d => d.z > -0.25 && d.y > -0.65,
+    flowFn: (d0, t, out) => {
+      // sweep outward and downward around the sides of the mouth
+      out.set(Math.sign(d0.x || 1) * (0.48 + 0.35 * Math.abs(d0.x)), -0.92, -0.15);
+    },
+    avoid: FACE_AVOID,
+  });
+
+  // 8. Shaggy golden-and-cream chin beard hanging cleanly under the lower jaw & lip
+  scatterLocks(f, {
+    center: V(0, 1.395, 0.475), radii: V(0.130, 0.070, 0.135),
+    count: 340,
+    clump: 2, clumpSpread: 0.010,
+    r0: 0.0096, r1: 0.0018,
+    segments: 8,
+    flow: 1.25, lift: 0.085, puff: 0.055, hang: 0.11,
+    waveAmp: 0.022, waveFreq: 1.1, curlAmp: 0.014, wobble: 0.20,
+    lenScale: 0.92, lenJitter: 0.28,
+    rootAO: 0.44, tipBright: 1.02,
+    colorFn: () => (rand() < 0.35
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.apricot, 0.06)),
+    dirFilter: d => d.y < 0.40 && d.z > -0.35,
+    avoid: [
+      { p: V(0, 1.505, 0.585), r: 0.105 },
+      { p: V(0, 1.455, 0.625), r: 0.075 },
+    ],
   });
 
   const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
@@ -789,87 +1265,204 @@ const FACE_ZONE = d => d.z > 0.52 && d.y < 0.40 && Math.abs(d.x) < 0.62;
   addTo(headG, mesh, P_HEAD);
 }
 
-/* ---- ears ---- */
+/* ---- ears (long wavy golden & cream-tipped locks) ---- */
 for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
   const f = new FurBuilder();
-  const earC = V(sign * 0.47, 1.62, 0.02);
-  const earR = V(0.13, 0.30, 0.21);
+  const earC = V(sign * 0.46, 1.64, 0.01);
+  const earR = V(0.112, 0.26, 0.185);
 
-  // crown of the ear: fluffy curls so the top doesn't go bald
-  scatterFur(f, {
+  // upper ear curls blending into the cream head mop
+  scatterLocks(f, {
     center: earC, radii: earR,
-    count: 320,
-    r0: 0.0120, r1: 0.0022,
-    segments: 5,
-    flow: 0.70, lift: 0.09, puff: 0.16, wobble: 0.42, curl: 0.50,
-    colorFn: () => (Math.random() < 0.4
-      ? pickColor(PAL.cream, 0.055)
-      : pickColor(PAL.apricot, 0.065)),
-    dirFilter: d => d.y > 0.25,
+    count: 200,
+    clump: 2, clumpSpread: 0.012,
+    r0: 0.0118, r1: 0.0020,
+    segments: 10,
+    flow: 0.78, lift: 0.10, puff: 0.14, hang: 0.05,
+    waveAmp: 0.028, waveFreq: 1.15, curlAmp: 0.018, wobble: 0.20,
+    lenScale: 0.94,
+    rootAO: 0.48, tipBright: 1.05,
+    colorFn: () => (rand() < 0.55
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.golden, 0.055)),
+    dirFilter: d => d.y > 0.15,
   });
 
-  scatterFur(f, {
+  // lower ear cascading wavy golden locks
+  scatterLocks(f, {
     center: earC, radii: earR,
-    count: 800,
-    r0: 0.0120, r1: 0.0022,
-    segments: 5,
-    flow: 1.15, lift: 0.09, puff: 0.12, hang: 0.09, wobble: 0.36, curl: 0.42,
-    colorFn: () => (Math.random() < 0.45
-      ? pickColor(PAL.cream, 0.055)
-      : pickColor(PAL.apricot, 0.065)),
-    dirFilter: d => d.y <= 0.25,
+    count: 360,
+    clump: 2, clumpSpread: 0.013,
+    r0: 0.0118, r1: 0.0020,
+    segments: 10,
+    flow: 1.22, lift: 0.09, puff: 0.10, hang: 0.11,
+    waveAmp: 0.030, waveFreq: 1.15, curlAmp: 0.018, wobble: 0.18,
+    lenScale: 1.06,
+    rootAO: 0.46, tipBright: 1.04,
+    colorFn: () => (rand() < 0.28
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.apricot, 0.06)),
+    dirFilter: d => d.y <= 0.15,
   });
+
   const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   addTo(grp, mesh, pivot);
 }
 
-/* ---- body ---- */
+/* ---- body (fully covered torso, blended chest/neck, full legs & fluffy paws) ---- */
 {
   const f = new FurBuilder();
 
-  scatterFur(f, {
+  // torso
+  scatterLocks(f, {
     center: TORSO, radii: TORSO_R,
-    count: 950,
+    count: 520,
+    clump: 2, clumpSpread: 0.016,
     r0: 0.0135, r1: 0.0024,
-    segments: 5,
-    flow: 1.0, lift: 0.085, puff: 0.05, wobble: 0.32, curl: 0.34,
-    colorFn: () => (Math.random() < 0.5
-      ? pickColor(PAL.apricot, 0.055)
-      : pickColor(PAL.apricotLight, 0.045)),
+    segments: 7,
+    flow: 1.05, lift: 0.085, puff: 0.06, hang: 0.05,
+    waveAmp: 0.030, waveFreq: 1.4, curlAmp: 0.018, wobble: 0.20,
+    rootAO: 0.48, tipBright: 1.03,
+    colorFn: d => (d.z > 0.25 && rand() < 0.35
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.golden, 0.055)),
   });
 
-  scatterFur(f, {
+  // neck (smoothly bridges beard/head to chest!)
+  scatterLocks(f, {
+    center: NECK, radii: NECK_R,
+    count: 260,
+    clump: 2, clumpSpread: 0.014,
+    r0: 0.0125, r1: 0.0022,
+    segments: 7,
+    flow: 1.10, lift: 0.09, puff: 0.07, hang: 0.06,
+    waveAmp: 0.030, waveFreq: 1.5, curlAmp: 0.018, wobble: 0.18,
+    rootAO: 0.46, tipBright: 1.04,
+    colorFn: d => (d.z > 0.1 && rand() < 0.52
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.golden, 0.055)),
+  });
+
+  // chest (soft natural blend of cream and warm golden, not a stark white bib)
+  scatterLocks(f, {
     center: CHEST, radii: CHEST_R,
-    count: 640,
-    r0: 0.0130, r1: 0.0024,
-    segments: 5,
-    flow: 1.05, lift: 0.09, puff: 0.06, wobble: 0.32, curl: 0.34,
-    colorFn: () => pickColor(PAL.cream, 0.05),
-    dirFilter: d => d.z > -0.4,
+    count: 340,
+    clump: 2, clumpSpread: 0.015,
+    r0: 0.0128, r1: 0.0022,
+    segments: 7,
+    flow: 1.12, lift: 0.09, puff: 0.07, hang: 0.06,
+    waveAmp: 0.032, waveFreq: 1.5, curlAmp: 0.018, wobble: 0.18,
+    rootAO: 0.48, tipBright: 1.04,
+    colorFn: d => {
+      const centerCream = Math.max(0, 0.78 - Math.abs(d.x) * 0.9);
+      return rand() < centerCream
+        ? pickColor(PAL.cream, 0.05)
+        : pickColor(PAL.golden, 0.055);
+    },
+    dirFilter: d => d.z > -0.35,
   });
 
+  // haunches
   for (const haunch of [HAUNCH_L, HAUNCH_R]) {
-    scatterFur(f, {
+    scatterLocks(f, {
       center: haunch, radii: HAUNCH_RAD,
-      count: 400,
-      r0: 0.0135, r1: 0.0024,
-      segments: 5,
-      flow: 1.0, lift: 0.085, puff: 0.05, wobble: 0.32, curl: 0.34,
-      colorFn: () => pickColor(PAL.apricot, 0.055),
+      count: 310,
+      clump: 2, clumpSpread: 0.016,
+      r0: 0.0138, r1: 0.0024,
+      segments: 8,
+      flow: 1.05, lift: 0.085, puff: 0.06, hang: 0.05,
+      waveAmp: 0.026, waveFreq: 1.05, curlAmp: 0.016, wobble: 0.18,
+      rootAO: 0.48, tipBright: 1.03,
+      colorFn: () => (rand() < 0.55
+        ? pickColor(PAL.apricot, 0.055)
+        : pickColor(PAL.golden, 0.05)),
     });
   }
 
+  // FULL front legs (upper arm + forearm + ankles, zero bare skin!)
   for (const sign of [1, -1]) {
-    scatterFur(f, {
-      center: V(sign * 0.22, 0.34, 0.24),
-      radii: V(0.10, 0.30, 0.12),
-      count: 330,
-      r0: 0.0110, r1: 0.0022,
-      segments: 4,
-      flow: 1.0, lift: 0.08, wobble: 0.30, curl: 0.30, lenScale: 0.55,
-      colorFn: () => pickColor(PAL.apricotLight, 0.05),
+    scatterLocks(f, {
+      center: V(sign * 0.21, 0.52, 0.20),
+      radii: V(0.102, 0.44, 0.110),
+      count: 320,
+      clump: 2, clumpSpread: 0.012,
+      r0: 0.0115, r1: 0.0020,
+      segments: 7,
+      flow: 1.05, lift: 0.075, puff: 0.04, hang: 0.05,
+      waveAmp: 0.018, waveFreq: 1.0, curlAmp: 0.010, wobble: 0.16,
+      lenScale: 0.54,
+      rootAO: 0.48, tipBright: 1.03,
+      colorFn: d => (d.y < -0.35 && rand() < 0.45
+        ? pickColor(PAL.cream, 0.05)
+        : pickColor(PAL.golden, 0.05)),
+    });
+
+    // ankle cuff so lower front leg transitions seamlessly into fluffy paw
+    scatterLocks(f, {
+      center: V(sign * 0.21, 0.20, 0.245),
+      radii: V(0.095, 0.13, 0.100),
+      count: 140,
+      clump: 2, clumpSpread: 0.010,
+      r0: 0.0105, r1: 0.0020,
+      segments: 6,
+      flow: 1.05, lift: 0.075, puff: 0.04, hang: 0.04,
+      waveAmp: 0.014, waveFreq: 0.9, curlAmp: 0.008, wobble: 0.16,
+      lenScale: 0.65,
+      rootAO: 0.48, tipBright: 1.03,
+      colorFn: () => (rand() < 0.45
+        ? pickColor(PAL.cream, 0.05)
+        : pickColor(PAL.golden, 0.05)),
+    });
+
+    // hind lower legs
+    scatterLocks(f, {
+      center: V(sign * 0.355, 0.17, 0.04),
+      radii: V(0.095, 0.12, 0.16),
+      count: 130,
+      clump: 2, clumpSpread: 0.011,
+      r0: 0.0108, r1: 0.0020,
+      segments: 6,
+      flow: 0.95, lift: 0.065, puff: 0.04, hang: 0.02,
+      waveAmp: 0.016, waveFreq: 1.0, curlAmp: 0.010, wobble: 0.16,
+      lenScale: 0.52,
+      rootAO: 0.48, tipBright: 1.03,
+      colorFn: () => pickColor(PAL.golden, 0.05),
+    });
+
+    // fluffy front paws
+    scatterLocks(f, {
+      center: V(sign * 0.21, 0.08, 0.29),
+      radii: V(0.095, 0.058, 0.118),
+      count: 150,
+      clump: 2, clumpSpread: 0.009,
+      r0: 0.0100, r1: 0.0018,
+      segments: 5,
+      flow: 0.65, lift: 0.08, puff: 0.04, hang: 0.0,
+      waveAmp: 0.012, waveFreq: 0.9, curlAmp: 0.008, wobble: 0.18,
+      lenScale: 0.62,
+      rootAO: 0.50, tipBright: 1.03,
+      colorFn: () => (rand() < 0.5
+        ? pickColor(PAL.cream, 0.05)
+        : pickColor(PAL.golden, 0.05)),
+      dirFilter: d => d.y > -0.35,
+    });
+
+    // fluffy back paws
+    scatterLocks(f, {
+      center: V(sign * 0.36, 0.075, 0.19),
+      radii: V(0.098, 0.058, 0.125),
+      count: 150,
+      clump: 2, clumpSpread: 0.009,
+      r0: 0.0100, r1: 0.0018,
+      segments: 5,
+      flow: 0.65, lift: 0.08, puff: 0.04, hang: 0.0,
+      waveAmp: 0.012, waveFreq: 0.9, curlAmp: 0.008, wobble: 0.18,
+      lenScale: 0.62,
+      rootAO: 0.50, tipBright: 1.03,
+      colorFn: () => pickColor(PAL.golden, 0.05),
+      dirFilter: d => d.y > -0.35,
     });
   }
 
@@ -879,30 +1472,45 @@ for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
   bodyG.add(mesh);
 }
 
-/* ---- tail fur ---- */
+/* ---- tail fur (lush wavy drooping plume instead of spikes!) ---- */
 {
   const f = new FurBuilder();
-  for (let i = 0; i < 90; i++) {
-    const t = Math.random();
-    const p = tailCurve.getPointAt(Math.min(0.999, t));
-    const dir = new THREE.Vector3(
-      Math.random() - 0.5, Math.random() - 0.2, Math.random() - 0.5
-    ).normalize();
-    const pts = [p.clone()];
-    let cur = p.clone();
-    const v = dir.clone();
-    const len = 0.14 + Math.random() * 0.12;
-    const segs = 4;
-    const step = len / (segs - 1);
-    for (let s = 1; s < segs; s++) {
-      v.y -= 0.3;
-      v.x += (Math.random() - 0.5) * 0.4;
-      v.z += (Math.random() - 0.5) * 0.4;
-      v.normalize();
-      cur.addScaledVector(v, step);
-      pts.push(cur.clone());
+  const refUp = new THREE.Vector3(0, 1, 0);
+  const wA = new THREE.Vector3();
+  const wB = new THREE.Vector3();
+
+  for (let i = 0; i < 160; i++) {
+    const tCurve = rand() * 0.98;
+    const p = tailCurve.getPointAt(tCurve);
+    const tang = tailCurve.getTangentAt(tCurve).normalize();
+    wA.crossVectors(tang, refUp).normalize();
+    if (wA.lengthSq() < 0.01) wA.set(1, 0, 0);
+    wB.crossVectors(tang, wA).normalize();
+
+    const ang = rand() * Math.PI * 2;
+    const radialDir = new THREE.Vector3()
+      .addScaledVector(wA, Math.cos(ang))
+      .addScaledVector(wB, Math.sin(ang));
+
+    const pts = [];
+    const segs = 7;
+    const len = 0.15 + rand() * 0.14;
+    const phase = rand() * Math.PI * 2;
+    const cur = p.clone().addScaledVector(radialDir, 0.035);
+
+    for (let s = 0; s < segs; s++) {
+      const u = s / (segs - 1);
+      const wave = Math.sin(u * Math.PI * 2.2 + phase) * 0.022 * u;
+      pts.push(new THREE.Vector3(
+        cur.x + radialDir.x * u * len * 0.65 + wA.x * wave,
+        cur.y + radialDir.y * u * len * 0.45 - u * u * len * 0.85,
+        cur.z + radialDir.z * u * len * 0.65 - tang.z * u * 0.04 + wB.z * wave
+      ));
     }
-    f.addStrand(pts, 0.020, 0.0035, pickColor(PAL.apricot, 0.07));
+    const col = rand() < 0.35
+      ? pickColor(PAL.cream, 0.05)
+      : pickColor(PAL.golden, 0.06);
+    f.addStrand(pts, 0.013, 0.0022, col, { radial: 4, rootAO: 0.48, tipBright: 1.04 });
   }
   const mesh = new THREE.Mesh(f.toGeometry(), M.fur);
   mesh.castShadow = true;
@@ -914,9 +1522,9 @@ for (const [sign, grp, pivot] of [[1, earLG, P_EAR_L], [-1, earRG, P_EAR_R]]) {
 /* ================================================================== */
 
 const VIEWS = {
-  avatar: { pos: V(0.0, 1.84, 2.62), target: V(0.0, 1.80, 0.45), fov: 40 },
-  three:  { pos: V(1.55, 1.98, 1.95), target: V(0.0, 1.74, 0.20), fov: 40 },
-  full:   { pos: V(2.60, 1.60, 3.60), target: V(0.0, 1.02, 0.00), fov: 42 },
+  avatar: { pos: V(0.0, 1.80, 2.25), target: V(0.0, 1.72, 0.35), fov: 38 },
+  three:  { pos: V(1.50, 1.94, 1.90), target: V(0.0, 1.70, 0.22), fov: 38 },
+  full:   { pos: V(2.55, 1.55, 3.55), target: V(0.0, 1.00, 0.00), fov: 42 },
 };
 
 let camTween = null;
@@ -973,29 +1581,29 @@ function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
 
-  // gentle idle: head bob + sniff
-  headG.rotation.x = Math.sin(t * 1.15) * 0.022 - 0.01;
-  headG.rotation.y = Math.sin(t * 0.63) * 0.055;
-  headG.rotation.z = Math.sin(t * 0.87 + 1.2) * 0.02;
+  // gentle idle: head bob + curious tilt
+  headG.rotation.x = Math.sin(t * 1.15) * 0.020 - 0.01;
+  headG.rotation.y = Math.sin(t * 0.63) * 0.050;
+  headG.rotation.z = Math.sin(t * 0.87 + 1.2) * 0.022;
 
   // breathing
   const br = Math.sin(t * 1.5) * 0.5 + 0.5;
   bodyG.scale.set(1 + br * 0.006, 1 + br * 0.014, 1 + br * 0.008);
 
   // ears sway
-  const es = Math.sin(t * 1.15 + 0.4) * 0.05;
-  earLG.rotation.z = 0.06 + es;
-  earRG.rotation.z = -0.06 - es;
-  earLG.rotation.x = Math.sin(t * 0.9) * 0.04;
-  earRG.rotation.x = Math.sin(t * 0.9 + 0.8) * 0.04;
+  const es = Math.sin(t * 1.15 + 0.4) * 0.045;
+  earLG.rotation.z = 0.05 + es;
+  earRG.rotation.z = -0.05 - es;
+  earLG.rotation.x = Math.sin(t * 0.9) * 0.035;
+  earRG.rotation.x = Math.sin(t * 0.9 + 0.8) * 0.035;
 
-  // panting tongue
-  tongueG.rotation.x = Math.sin(t * 9.0) * 0.035 + 0.03;
-  tongueG.position.y = P_TONGUE.y + Math.sin(t * 9.0 + 1) * 0.012 - P_HEAD.y;
+  // panting tongue (gentle pant without clipping the lower jaw)
+  tongueG.rotation.x = Math.sin(t * 8.5) * 0.030 + 0.015;
+  tongueG.position.y = P_TONGUE.y + Math.sin(t * 8.5 + 1) * 0.006 - P_HEAD.y;
 
   // happy tail wag
-  tailG.rotation.y = Math.sin(t * 5.5) * 0.17;
-  tailG.rotation.z = Math.sin(t * 2.7) * 0.06;
+  tailG.rotation.y = Math.sin(t * 5.2) * 0.16;
+  tailG.rotation.z = Math.sin(t * 2.6) * 0.05;
 
   // camera tween
   if (camTween) {
